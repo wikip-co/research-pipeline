@@ -1,0 +1,9 @@
+.DS_Store
+*.swp
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+out/
