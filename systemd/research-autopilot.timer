@@ -1,0 +1,11 @@
+[Unit]
+Description=Run wikip-co scholarly research autopilot daily at 01:00
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+RandomizedDelaySec=5m
+Persistent=false
+Unit=research-autopilot.service
+
+[Install]
+WantedBy=timers.target

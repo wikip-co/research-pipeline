@@ -1,0 +1,464 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ENV_FILE="${RESEARCH_PIPELINE_ENV:-$HOME/.config/research-pipeline.env}"
+MODE="publish"
+MAX_PER_RUN=""
+MAX_OPEN_PRS=""
+MAX_ATTEMPTS=""
+EFFORT=""
+SKIP_HOSTS=""
+NO_SKIP_HOSTS=0
+DO_SYNC=1
+SYNC_DAYS_BACK=7
+SYNC_MAX_MESSAGES=100
+OPEN_ACCESS_ONLY=0
+MIN_SCORE=""
+ALERT_NAME=""
+ENSURE_LLM=1
+RETRY_FAILED=0
+RETRY_FAILED_DAYS=14
+PRINT_PLAN_ONLY=0
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [OPTIONS]
+
+Run a bounded, sequential autonomous research batch against the scholar-alerts
+backlog using local inference (freehand-local) with open-PR backpressure and
+a Markdown digest.
+
+Options:
+  --max-per-run N        Max draft PRs (or dry-run drafts) per run (default: 20)
+  --max-open-prs N       Stop if open PRs on the target GitHub repo >= N (default: 20)
+  --max-attempts N       Max LLM article attempts per run (default: max-per-run * 2)
+  --effort LEVEL         Freehand reasoning effort: low|high|xhigh (default: high)
+  --skip-hosts CSV       Comma-separated host suffixes to skip (default: sciencedirect.com)
+  --no-skip-hosts        Do not skip any source hosts
+  --no-sync              Skip 'scholar-alerts sync' before selecting backlog articles
+  --sync-days-back N     Days back for 'scholar-alerts sync' (default: 7)
+  --open-access          Only consider open-access hosts from scholar-alerts
+  --min-score N          Minimum relevance score filter
+  --alert-name NAME      Only process articles from a specific Scholar alert topic
+  --dry-run              Run 'research-test' in dry-run draft mode (no PRs, no mark-processed)
+  --local-only           Commit to local branches only (no push, no PR, no mark-processed)
+  --no-start-llm         Do not auto-start research-llm.service if 127.0.0.1:8080 is down
+  --retry-failed         Ignore the recent-failure cooldown file for this run
+  --plan-only            Sync/filter/gate and print the selected queue without running the LLM
+  --env-file PATH        Path to research-pipeline env file (default: ~/.config/research-pipeline.env)
+  -h, --help             Show this help message
+
+Environment overrides (also configurable in ~/.config/research-pipeline.env):
+  RESEARCH_AUTOPILOT_MAX_PER_RUN     (default: 20)
+  RESEARCH_AUTOPILOT_MAX_OPEN_PRS    (default: 20)
+  RESEARCH_AUTOPILOT_EFFORT          (default: high)
+  RESEARCH_AUTOPILOT_SKIP_HOSTS      (default: sciencedirect.com)
+  RESEARCH_AUTOPILOT_LOG_DIR         (default: \$WORKSPACE_ROOT/logs)
+  RESEARCH_AUTOPILOT_RETRY_DAYS      (default: 14)
+  RESEARCH_WIKI_GH_REPO              (optional owner/repo; auto-detected from origin remote)
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --max-per-run) MAX_PER_RUN="$2"; shift 2 ;;
+    --max-open-prs) MAX_OPEN_PRS="$2"; shift 2 ;;
+    --max-attempts) MAX_ATTEMPTS="$2"; shift 2 ;;
+    --effort) EFFORT="$2"; shift 2 ;;
+    --skip-hosts) SKIP_HOSTS="$2"; shift 2 ;;
+    --no-skip-hosts) NO_SKIP_HOSTS=1; shift ;;
+    --no-sync) DO_SYNC=0; shift ;;
+    --sync-days-back) SYNC_DAYS_BACK="$2"; shift 2 ;;
+    --open-access) OPEN_ACCESS_ONLY=1; shift ;;
+    --min-score) MIN_SCORE="$2"; shift 2 ;;
+    --alert-name) ALERT_NAME="$2"; shift 2 ;;
+    --dry-run) MODE="draft"; shift ;;
+    --local-only) MODE="local-only"; shift ;;
+    --no-start-llm) ENSURE_LLM=0; shift ;;
+    --retry-failed) RETRY_FAILED=1; shift ;;
+    --plan-only) PRINT_PLAN_ONLY=1; shift ;;
+    --env-file) ENV_FILE="$2"; shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+if [[ ! -f "$ENV_FILE" ]]; then
+  echo "Environment file not found: $ENV_FILE" >&2
+  exit 1
+fi
+
+set -a
+# shellcheck source=/dev/null
+source "$ENV_FILE"
+set +a
+
+WORKSPACE_ROOT="${WORKSPACE_ROOT:-$HOME/Projects/wikip-research-project}"
+MAX_PER_RUN="${MAX_PER_RUN:-${RESEARCH_AUTOPILOT_MAX_PER_RUN:-20}}"
+MAX_OPEN_PRS="${MAX_OPEN_PRS:-${RESEARCH_AUTOPILOT_MAX_OPEN_PRS:-20}}"
+EFFORT="${EFFORT:-${RESEARCH_AUTOPILOT_EFFORT:-high}}"
+if [[ "$NO_SKIP_HOSTS" -eq 1 ]]; then
+  SKIP_HOSTS=""
+elif [[ -z "$SKIP_HOSTS" ]]; then
+  SKIP_HOSTS="${RESEARCH_AUTOPILOT_SKIP_HOSTS:-sciencedirect.com}"
+fi
+RETRY_FAILED_DAYS="${RESEARCH_AUTOPILOT_RETRY_DAYS:-$RETRY_FAILED_DAYS}"
+LOG_DIR="${RESEARCH_AUTOPILOT_LOG_DIR:-$WORKSPACE_ROOT/logs}"
+LLM_HEALTH_URL="${LOCAL_LLM_HEALTH_URL:-http://127.0.0.1:8080/health}"
+LLM_SERVICE="${LOCAL_LLM_SERVICE:-research-llm.service}"
+
+if [[ -z "$MAX_ATTEMPTS" ]]; then
+  if [[ "$MODE" == "publish" ]]; then
+    MAX_ATTEMPTS=$((MAX_PER_RUN * 2))
+  else
+    MAX_ATTEMPTS="$MAX_PER_RUN"
+  fi
+fi
+
+for cmd in jq curl scholar-alerts markdown-wiki-tools research-test git; do
+  command -v "$cmd" >/dev/null || { echo "Missing required command on PATH: $cmd" >&2; exit 1; }
+done
+
+mkdir -p "$LOG_DIR" "$LOG_DIR/runs"
+
+# Prevent overlapping runs from colliding on -np 1 LLM or /tmp artifacts.
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/research-autopilot.lock"
+exec 9>"$LOCK_FILE"
+if ! flock -n 9; then
+  echo "Another research-autopilot instance is already running ($LOCK_FILE)." >&2
+  exit 0
+fi
+
+RUN_DATE="$(date +%Y-%m-%d)"
+RUN_STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+RUN_LOG_DIR="$LOG_DIR/runs/$RUN_DATE"
+mkdir -p "$RUN_LOG_DIR"
+DIGEST_FILE="$LOG_DIR/autopilot-$RUN_DATE.md"
+FAILED_STATE_FILE="$LOG_DIR/failed-keys.tsv"
+touch "$FAILED_STATE_FILE"
+
+resolve_gh_repo() {
+  if [[ -n "${RESEARCH_WIKI_GH_REPO:-}" ]]; then
+    printf '%s\n' "$RESEARCH_WIKI_GH_REPO"
+    return 0
+  fi
+  local origin_url
+  origin_url="$(git -C "$RESEARCH_WIKI_REPO" remote get-url origin 2>/dev/null || true)"
+  if [[ "$origin_url" =~ github\.com[:/]([^/]+/[^/]+)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]%.git}"
+    return 0
+  fi
+  return 1
+}
+
+count_open_prs() {
+  local gh_repo="$1"
+  if ! command -v gh >/dev/null; then
+    echo "gh CLI not found; cannot check open PR cap" >&2
+    return 1
+  fi
+  gh pr list --repo "$gh_repo" --state open --limit 200 --json number | jq 'length'
+}
+
+ensure_local_llm() {
+  if curl -sf --max-time 3 "$LLM_HEALTH_URL" | grep -q '"ok"'; then
+    return 0
+  fi
+  if [[ "$ENSURE_LLM" -eq 0 ]]; then
+    echo "Local LLM is not healthy at $LLM_HEALTH_URL (--no-start-llm set)." >&2
+    return 1
+  fi
+  if command -v systemctl >/dev/null && systemctl --user list-unit-files "$LLM_SERVICE" >/dev/null 2>&1; then
+    echo "Starting $LLM_SERVICE..."
+    systemctl --user start "$LLM_SERVICE"
+    local i
+    for i in $(seq 1 45); do
+      if curl -sf --max-time 3 "$LLM_HEALTH_URL" | grep -q '"ok"'; then
+        echo "$LLM_SERVICE is healthy."
+        return 0
+      fi
+      sleep 2
+    done
+  fi
+  echo "Local LLM failed to become healthy at $LLM_HEALTH_URL." >&2
+  return 1
+}
+
+host_is_skipped() {
+  local host="${1,,}"
+  [[ -n "$SKIP_HOSTS" && -n "$host" ]] || return 1
+  local IFS=','
+  local pattern
+  for pattern in $SKIP_HOSTS; do
+    pattern="${pattern,,}"
+    pattern="${pattern# }"
+    pattern="${pattern% }"
+    [[ -z "$pattern" ]] && continue
+    if [[ "$host" == "$pattern" || "$host" == *".$pattern" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_in_failure_cooldown() {
+  local akey="$1"
+  local pkey="$2"
+  [[ "$RETRY_FAILED" -eq 1 ]] && return 1
+  local cutoff
+  cutoff=$(( $(date +%s) - RETRY_FAILED_DAYS * 86400 ))
+  awk -F'\t' -v cutoff="$cutoff" -v akey="$akey" -v pkey="$pkey" '
+    $1 + 0 >= cutoff && ($2 == akey || (pkey != "" && $3 == pkey)) { found = 1; exit }
+    END { exit (found ? 0 : 1) }
+  ' "$FAILED_STATE_FILE"
+}
+
+record_failure() {
+  local akey="$1"
+  local pkey="$2"
+  local reason="$3"
+  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$akey" "$pkey" "$reason" >> "$FAILED_STATE_FILE"
+}
+
+clean_tmp_artifacts() {
+  rm -f /tmp/packet.json /tmp/plan.json /tmp/draft-out.json /tmp/scrape.json \
+        /tmp/study-type.json /tmp/archive.json /tmp/candidates.json /tmp/article.md
+}
+
+GH_REPO="$(resolve_gh_repo || true)"
+OPEN_PRS_START="n/a"
+if [[ "$MODE" == "publish" && "$MAX_OPEN_PRS" -gt 0 ]]; then
+  if [[ -z "$GH_REPO" ]]; then
+    echo "Could not resolve GitHub owner/repo from $RESEARCH_WIKI_REPO (set RESEARCH_WIKI_GH_REPO)." >&2
+    exit 1
+  fi
+  OPEN_PRS_START="$(count_open_prs "$GH_REPO")"
+fi
+
+append_digest_header() {
+  {
+    echo ""
+    echo "## Autopilot Run — $RUN_STAMP"
+    echo ""
+    echo "- **Mode:** \`$MODE\` | **Effort:** \`$EFFORT\` | **Caps:** \`MAX_PER_RUN=$MAX_PER_RUN\`, \`MAX_OPEN_PRS=$MAX_OPEN_PRS\`"
+    echo "- **Target repo:** \`${GH_REPO:-$RESEARCH_WIKI_REPO}\` (open PRs at start: **$OPEN_PRS_START**)"
+    echo "- **Skipped hosts:** \`${SKIP_HOSTS:-none}\`"
+  } >> "$DIGEST_FILE"
+}
+
+if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+  append_digest_header
+fi
+
+# 1. Backpressure gate before doing any work
+if [[ "$MODE" == "publish" && "$MAX_OPEN_PRS" -gt 0 && "$OPEN_PRS_START" -ge "$MAX_OPEN_PRS" ]]; then
+  msg="Open PR cap reached ($OPEN_PRS_START >= $MAX_OPEN_PRS on $GH_REPO). Stopping cleanly before syncing or drafting."
+  echo "$msg"
+  if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+    echo "- **Stopped early:** $msg" >> "$DIGEST_FILE"
+  fi
+  exit 0
+fi
+
+# 2. Optional Gmail Scholar alerts sync
+SYNC_NOTE="skipped (--no-sync)"
+if [[ "$DO_SYNC" -eq 1 ]]; then
+  if sync_out="$(scholar-alerts sync --days-back "$SYNC_DAYS_BACK" --max-messages "$SYNC_MAX_MESSAGES" 2>&1)"; then
+    inserted="$(printf '%s' "$sync_out" | jq -r '.result.articles_inserted // 0' 2>/dev/null || echo "?")"
+    fetched="$(printf '%s' "$sync_out" | jq -r '.result.messages_fetched // 0' 2>/dev/null || echo "?")"
+    SYNC_NOTE="ok (messages fetched: $fetched, new articles inserted: $inserted)"
+  else
+    SYNC_NOTE="failed (continuing with existing backlog)"
+    echo "Warning: scholar-alerts sync failed; continuing with existing backlog." >&2
+  fi
+fi
+echo "Sync: $SYNC_NOTE"
+if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+  echo "- **Alert sync:** $SYNC_NOTE" >> "$DIGEST_FILE"
+fi
+
+# 3. Query unprocessed 'selected' candidates (over-fetch to account for skipped hosts/dupes/cooldown)
+FETCH_LIMIT=$(( MAX_PER_RUN * 8 ))
+if [[ "$FETCH_LIMIT" -lt 100 ]]; then
+  FETCH_LIMIT=100
+fi
+
+QUERY_CMD=(scholar-alerts articles --status selected --unprocessed --limit "$FETCH_LIMIT")
+if [[ "$OPEN_ACCESS_ONLY" -eq 1 ]]; then
+  QUERY_CMD+=(--open-access)
+fi
+if [[ -n "$MIN_SCORE" ]]; then
+  QUERY_CMD+=(--min-score "$MIN_SCORE")
+fi
+if [[ -n "$ALERT_NAME" ]]; then
+  QUERY_CMD+=(--alert-name "$ALERT_NAME")
+fi
+
+CANDIDATES_JSON="$("${QUERY_CMD[@]}")"
+TOTAL_FETCHED="$(printf '%s' "$CANDIDATES_JSON" | jq '.result.articles | length')"
+echo "Fetched $TOTAL_FETCHED unprocessed 'selected' candidates from scholar-alerts (open PRs: $OPEN_PRS_START / $MAX_OPEN_PRS)."
+
+# 4. Ensure local LLM is healthy before entering the batch loop
+if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+  ensure_local_llm
+fi
+
+PUBLISHED_COUNT=0
+ATTEMPTED_COUNT=0
+DUPLICATE_COUNT=0
+SKIPPED_HOST_COUNT=0
+SKIPPED_COOLDOWN_COUNT=0
+FAILED_COUNT=0
+SEEN_PAPERS_FILE="$(mktemp)"
+trap 'rm -f "$SEEN_PAPERS_FILE"' EXIT
+
+if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+  {
+    echo ""
+    echo "### Results"
+    echo ""
+  } >> "$DIGEST_FILE"
+fi
+
+while IFS= read -r row; do
+  if [[ "$PUBLISHED_COUNT" -ge "$MAX_PER_RUN" ]]; then
+    echo "Reached MAX_PER_RUN=$MAX_PER_RUN."
+    break
+  fi
+  if [[ "$ATTEMPTED_COUNT" -ge "$MAX_ATTEMPTS" ]]; then
+    echo "Reached MAX_ATTEMPTS=$MAX_ATTEMPTS."
+    break
+  fi
+
+  if [[ "$PRINT_PLAN_ONLY" -eq 0 && "$MODE" == "publish" && "$MAX_OPEN_PRS" -gt 0 ]]; then
+    open_now="$(count_open_prs "$GH_REPO")"
+    if [[ "$open_now" -ge "$MAX_OPEN_PRS" ]]; then
+      echo "Reached MAX_OPEN_PRS ($open_now >= $MAX_OPEN_PRS). Stopping."
+      echo "- **Backpressure stop:** open PRs reached $open_now / $MAX_OPEN_PRS." >> "$DIGEST_FILE"
+      break
+    fi
+  fi
+
+  AKEY="$(printf '%s' "$row" | jq -r '.article_key')"
+  PKEY="$(printf '%s' "$row" | jq -r '.paper_key // ""')"
+  URL="$(printf '%s' "$row" | jq -r '.url // .canonical_url // ""')"
+  DOI="$(printf '%s' "$row" | jq -r '.doi // ""')"
+  HOST="$(printf '%s' "$row" | jq -r '.source_host // ""')"
+  SCORE="$(printf '%s' "$row" | jq -r '.score // 0')"
+  TITLE="$(printf '%s' "$row" | jq -r '.title // "Untitled"' | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g')"
+
+  [[ -z "$URL" ]] && continue
+
+  # Deduplicate sibling alerts for the same paper within this batch
+  DEDUPE_ID="${PKEY:-${DOI:-$URL}}"
+  if grep -Fqx "$DEDUPE_ID" "$SEEN_PAPERS_FILE"; then
+    continue
+  fi
+  printf '%s\n' "$DEDUPE_ID" >> "$SEEN_PAPERS_FILE"
+
+  if host_is_skipped "$HOST"; then
+    SKIPPED_HOST_COUNT=$((SKIPPED_HOST_COUNT + 1))
+    continue
+  fi
+
+  if is_in_failure_cooldown "$AKEY" "$PKEY"; then
+    SKIPPED_COOLDOWN_COUNT=$((SKIPPED_COOLDOWN_COUNT + 1))
+    continue
+  fi
+
+  # Fast-path duplicate citation check before waking the LLM
+  REF_TARGET="${DOI:-$URL}"
+  CHECK_CMD=(markdown-wiki-tools --repo "$RESEARCH_WIKI_REPO")
+  if [[ -n "${RESEARCH_WIKI_CACHE:-}" ]]; then
+    CHECK_CMD+=(--cache "$RESEARCH_WIKI_CACHE")
+  fi
+  CHECK_CMD+=(check-ref "$REF_TARGET")
+
+  if check_out="$("${CHECK_CMD[@]}" 2>/dev/null)"; then
+    exists="$(printf '%s' "$check_out" | jq -r '.result.exists // false' 2>/dev/null || echo "false")"
+    if [[ "$exists" == "true" ]]; then
+      DUPLICATE_COUNT=$((DUPLICATE_COUNT + 1))
+      matched_page="$(printf '%s' "$check_out" | jq -r '.result.hits[0].path // "wiki"' 2>/dev/null || echo "wiki")"
+      echo "Duplicate ($matched_page): $TITLE"
+      if [[ "$MODE" == "publish" && "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+        scholar-alerts mark-processed --article-key "$AKEY" >/dev/null 2>&1 || true
+      fi
+      if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+        echo "- **Duplicate (marked processed):** $TITLE (\`$HOST\`, score $SCORE) — already cited in \`$matched_page\`" >> "$DIGEST_FILE"
+      fi
+      continue
+    fi
+  fi
+
+  ATTEMPTED_COUNT=$((ATTEMPTED_COUNT + 1))
+
+  if [[ "$PRINT_PLAN_ONLY" -eq 1 ]]; then
+    printf '[%2d/%d] score=%-3s host=%-28s %s\n      url=%s\n' \
+      "$ATTEMPTED_COUNT" "$MAX_PER_RUN" "$SCORE" "$HOST" "$TITLE" "$URL"
+    PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
+    continue
+  fi
+
+  echo ""
+  echo "=== [$ATTEMPTED_COUNT] Processing (score=$SCORE, host=$HOST): $TITLE ==="
+  clean_tmp_artifacts
+
+  SAFE_KEY="$(printf '%s' "$AKEY" | tr -c 'A-Za-z0-9._-' '_')"
+  ARTICLE_LOG="$RUN_LOG_DIR/${SAFE_KEY}.log"
+
+  RUN_CMD=(research-test --env-file "$ENV_FILE" --effort "$EFFORT")
+  if [[ "$MODE" == "publish" ]]; then
+    RUN_CMD+=(--publish)
+  elif [[ "$MODE" == "local-only" ]]; then
+    RUN_CMD+=(--local-only)
+  fi
+  RUN_CMD+=("$URL")
+
+  if "${RUN_CMD[@]}" >"$ARTICLE_LOG" 2>&1; then
+    PR_URL="$(grep -Eo 'https://github\.com/[^[:space:])>"'\'']+/pull/[0-9]+' "$ARTICLE_LOG" | tail -n 1 || true)"
+    if [[ "$MODE" == "publish" ]]; then
+      if [[ -n "$PR_URL" ]]; then
+        PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
+        scholar-alerts mark-processed --article-key "$AKEY" >/dev/null 2>&1 || true
+        echo "Published draft PR: $PR_URL"
+        echo "- **Draft PR:** $PR_URL — $TITLE (\`$HOST\`, score $SCORE)" >> "$DIGEST_FILE"
+      else
+        FAILED_COUNT=$((FAILED_COUNT + 1))
+        record_failure "$AKEY" "$PKEY" "no_pr_opened"
+        echo "Finished without opening a PR (see $ARTICLE_LOG)."
+        echo "- **No PR opened:** $TITLE (\`$HOST\`, score $SCORE) — see \`$ARTICLE_LOG\`" >> "$DIGEST_FILE"
+      fi
+    else
+      PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
+      echo "Completed $MODE run (see $ARTICLE_LOG)."
+      echo "- **${MODE^} ok:** $TITLE (\`$HOST\`, score $SCORE) — see \`$ARTICLE_LOG\`" >> "$DIGEST_FILE"
+    fi
+  else
+    FAILED_COUNT=$((FAILED_COUNT + 1))
+    record_failure "$AKEY" "$PKEY" "runner_error"
+    echo "Runner failed for $TITLE (see $ARTICLE_LOG)."
+    echo "- **Failed:** $TITLE (\`$HOST\`, score $SCORE) — see \`$ARTICLE_LOG\`" >> "$DIGEST_FILE"
+  fi
+done < <(printf '%s' "$CANDIDATES_JSON" | jq -c '.result.articles[]')
+
+if [[ "$PRINT_PLAN_ONLY" -eq 1 ]]; then
+  echo ""
+  echo "Plan summary: queued=$PUBLISHED_COUNT, duplicates=$DUPLICATE_COUNT, skipped_hosts=$SKIPPED_HOST_COUNT, skipped_cooldown=$SKIPPED_COOLDOWN_COUNT"
+  exit 0
+fi
+
+{
+  echo ""
+  echo "### Summary"
+  echo ""
+  echo "- **Completed ($MODE):** $PUBLISHED_COUNT / $MAX_PER_RUN"
+  echo "- **LLM attempts:** $ATTEMPTED_COUNT"
+  echo "- **Fast-path duplicates skipped:** $DUPLICATE_COUNT"
+  echo "- **Skipped by host filter:** $SKIPPED_HOST_COUNT"
+  echo "- **Skipped by failure cooldown (${RETRY_FAILED_DAYS}d):** $SKIPPED_COOLDOWN_COUNT"
+  echo "- **Failures / no PR:** $FAILED_COUNT"
+  echo "- **Finished:** $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} >> "$DIGEST_FILE"
+
+echo ""
+echo "Autopilot batch complete. Digest written to: $DIGEST_FILE"

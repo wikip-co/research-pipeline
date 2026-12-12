@@ -62,7 +62,7 @@ done
 command -v git >/dev/null || { echo "git is required" >&2; exit 1; }
 command -v uv >/dev/null || { echo "uv is required (https://docs.astral.sh/uv/)" >&2; exit 1; }
 
-mkdir -p "$WORKSPACE_ROOT/archives" "$WORKSPACE_ROOT/backups" "$HOME/.local/bin" "$HOME/.config"
+mkdir -p "$WORKSPACE_ROOT/archives" "$WORKSPACE_ROOT/backups" "$WORKSPACE_ROOT/logs" "$HOME/.local/bin" "$HOME/.config"
 
 clone_or_update() {
   local name="$1"
@@ -122,10 +122,12 @@ fi
 echo "=== 4. Linking research-skills across agent profiles ==="
 "$WORKSPACE_ROOT/research-skills/scripts/install-links.sh"
 
-echo "=== 5. Installing ~/.local/bin/research-test ==="
-chmod +x "$REPO_ROOT/bin/research-test"
+echo "=== 5. Installing ~/.local/bin/research-test and research-autopilot ==="
+chmod +x "$REPO_ROOT/bin/research-test" "$REPO_ROOT/bin/research-autopilot" "$REPO_ROOT/scripts/install-autopilot-timer.sh"
 ln -sfn "$REPO_ROOT/bin/research-test" "$HOME/.local/bin/research-test"
+ln -sfn "$REPO_ROOT/bin/research-autopilot" "$HOME/.local/bin/research-autopilot"
 echo "Linked   $HOME/.local/bin/research-test -> $REPO_ROOT/bin/research-test"
+echo "Linked   $HOME/.local/bin/research-autopilot -> $REPO_ROOT/bin/research-autopilot"
 
 echo "=== 6. Scaffolding ~/.config/research-pipeline.env ==="
 USER_ENV="$HOME/.config/research-pipeline.env"
@@ -139,6 +141,7 @@ fi
 
 echo ""
 echo "Bootstrap complete. Next optional steps:"
-echo "  1. Set up browse fork:   $REPO_ROOT/scripts/setup-browse.sh"
-echo "  2. Set up freehand-local: $REPO_ROOT/scripts/setup-freehand.sh"
-echo "  3. Set up local LLM:     see $WORKSPACE_ROOT/local-inference-setup/README.md"
+echo "  1. Set up browse fork:       $REPO_ROOT/scripts/setup-browse.sh"
+echo "  2. Set up freehand-local:    $REPO_ROOT/scripts/setup-freehand.sh"
+echo "  3. Set up local LLM:         see $WORKSPACE_ROOT/local-inference-setup/README.md"
+echo "  4. Enable autopilot timer:   $REPO_ROOT/scripts/install-autopilot-timer.sh"
