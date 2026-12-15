@@ -1,0 +1,63 @@
+{
+  "43": {
+    "result": "scope_review",
+    "p": 0.0077,
+    "ms": 982
+  },
+  "44": {
+    "result": "scope_review",
+    "p": 0.078,
+    "ms": 1931
+  },
+  "45": {
+    "result": "candidate",
+    "p": 0.9872,
+    "ms": 1352
+  },
+  "46": {
+    "result": "candidate",
+    "p": 0.9681,
+    "ms": 1388
+  },
+  "47": {
+    "result": "unusable",
+    "error": "Capture contains an interstitial"
+  },
+  "retracted": {
+    "result": "retraction"
+  },
+  "48": {
+    "result": "candidate",
+    "p": 0.9824,
+    "ms": 1371
+  },
+  "49": {
+    "result": "abstract_or_partial"
+  },
+  "50": {
+    "result": "abstract_or_partial"
+  },
+  "51": {
+    "result": "preprint"
+  },
+  "52": {
+    "result": "scope_review",
+    "p": 0.0088,
+    "ms": 1339
+  },
+  "53": {
+    "result": "scope_review",
+    "p": 0.0076,
+    "ms": 1222
+  },
+  "47-recovered": {
+    "result": "candidate",
+    "p": 0.9871,
+    "ms": 1337
+  },
+  "51-journal": {
+    "result": "candidate",
+    "p": 0.8025,
+    "ms": 1398
+  }
+}

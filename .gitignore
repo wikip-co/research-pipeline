@@ -7,3 +7,6 @@
 *.db-wal
 *.db-shm
 out/
+
+__pycache__/
+*.pyc

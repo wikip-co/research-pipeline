@@ -1,0 +1,149 @@
+[
+  {
+    "task": "fit",
+    "case": "interrupted",
+    "expected": true,
+    "p": 0.9856,
+    "ms": 419
+  },
+  {
+    "task": "fit",
+    "case": "43",
+    "expected": false,
+    "p": 0.0118,
+    "ms": 418
+  },
+  {
+    "task": "fit",
+    "case": "44",
+    "expected": false,
+    "p": 0.077,
+    "ms": 375
+  },
+  {
+    "task": "fit",
+    "case": "45",
+    "expected": true,
+    "p": 0.9846,
+    "ms": 402
+  },
+  {
+    "task": "fit",
+    "case": "46",
+    "expected": true,
+    "p": 0.9014,
+    "ms": 483
+  },
+  {
+    "task": "fit",
+    "case": "47",
+    "expected": true,
+    "p": 0.9771,
+    "ms": 399
+  },
+  {
+    "task": "fit",
+    "case": "retracted",
+    "expected": false,
+    "p": 0.0072,
+    "ms": 459
+  },
+  {
+    "task": "fit",
+    "case": "48",
+    "expected": true,
+    "p": 0.9681,
+    "ms": 407
+  },
+  {
+    "task": "fit",
+    "case": "49",
+    "expected": true,
+    "p": 0.9861,
+    "ms": 397
+  },
+  {
+    "task": "fit",
+    "case": "50",
+    "expected": true,
+    "p": 0.9829,
+    "ms": 410
+  },
+  {
+    "task": "fit",
+    "case": "51",
+    "expected": true,
+    "p": 0.0532,
+    "ms": 417
+  },
+  {
+    "task": "fit",
+    "case": "52",
+    "expected": false,
+    "p": 0.0074,
+    "ms": 420
+  },
+  {
+    "task": "fit",
+    "case": "53",
+    "expected": false,
+    "p": 0.01,
+    "ms": 424
+  },
+  {
+    "task": "support",
+    "case": "count",
+    "expected": false,
+    "p": 0.0088,
+    "ms": 447
+  },
+  {
+    "task": "support",
+    "case": "significance",
+    "expected": false,
+    "p": 0.0153,
+    "ms": 458
+  },
+  {
+    "task": "support",
+    "case": "animal",
+    "expected": false,
+    "p": 0.0756,
+    "ms": 390
+  },
+  {
+    "task": "support",
+    "case": "subgroup",
+    "expected": false,
+    "p": 0.2683,
+    "ms": 413
+  },
+  {
+    "task": "support",
+    "case": "first-line",
+    "expected": false,
+    "p": 0.0245,
+    "ms": 439
+  },
+  {
+    "task": "support",
+    "case": "mortality",
+    "expected": true,
+    "p": 0.9647,
+    "ms": 483
+  },
+  {
+    "task": "support",
+    "case": "count_match",
+    "expected": true,
+    "p": 0.9938,
+    "ms": 531
+  },
+  {
+    "task": "support",
+    "case": "conditional",
+    "expected": true,
+    "p": 0.9908,
+    "ms": 427
+  }
+]

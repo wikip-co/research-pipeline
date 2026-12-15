@@ -6,8 +6,7 @@ EFFORT="high"
 MODE="draft"
 BACKLOG=0
 PRINT_ONLY=0
-JSON_EVENTS=0
-RUNNER="${RESEARCH_TEST_RUNNER:-freehand-local}"
+REPLAY=""
 URL=""
 
 usage() {
@@ -15,7 +14,7 @@ usage() {
 Usage: $(basename "$0") [OPTIONS] <article-url>
        $(basename "$0") [OPTIONS] --backlog
 
-Run the research-pipeline skill via freehand-local on a single ad-hoc URL
+Run the bounded local research controller on a single ad-hoc URL
 or the next unprocessed 'selected' article from scholar-alerts.
 
 Options:
@@ -23,11 +22,12 @@ Options:
   --local-only         Run through 'wiki-research-publisher publish --plan --local-only'
                        (commits to an isolated branch without pushing or opening a PR).
   --publish            Allow opening a GitHub draft PR via 'wiki-research-publisher publish --plan'.
-                       (Default is dry-run 'draft --plan' only.)
-  --effort LEVEL       Freehand reasoning effort: low|high|xhigh (default: high).
+                       (Default is a dry-run draft and evidence review.)
+  --effort LEVEL       Accepted for older launchers. The controller uses fixed settings.
   --env-file PATH      Path to research-pipeline env file (default: ~/.config/research-pipeline.env).
-  --json               Pass --json to freehand-local for structured JSONL event output.
-  --print-prompt       Print the generated prompt and resolved env without running freehand-local.
+  --json               JSON output is the default.
+  --print-prompt       Print the workflow without retrieving a paper or exposing configuration.
+  --replay PATH        Draft from a cached packet and its verified archive.
   -h, --help           Show this help message.
 
 Examples:
@@ -39,6 +39,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --replay) REPLAY="$2"; shift 2 ;;
     --backlog) BACKLOG=1; shift ;;
     --local-only) MODE="local-only"; shift ;;
     --publish) MODE="publish"; shift ;;
@@ -48,7 +49,7 @@ while [[ $# -gt 0 ]]; do
     --env-file)
       [[ $# -ge 2 ]] || { echo "Missing value for --env-file" >&2; exit 2; }
       ENV_FILE="$2"; shift 2 ;;
-    --json) JSON_EVENTS=1; shift ;;
+    --json) shift ;;
     --print-prompt) PRINT_ONLY=1; shift ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -61,6 +62,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$REPLAY" ]]; then
+  [[ "$MODE" == draft && -z "$URL" && "$BACKLOG" == 0 ]] || { echo "Replay is dry-run only." >&2; exit 2; }
+  MODE=replay
+  URL="$REPLAY"
+fi
 if [[ "$BACKLOG" -eq 0 && -z "$URL" ]]; then
   echo "Provide an article URL or pass --backlog." >&2
   usage >&2
@@ -81,46 +87,15 @@ set -a
 source "$ENV_FILE"
 set +a
 
-case "$MODE" in
-  draft)
-    FINAL_RULE="STOP after dry-run 'wiki-research-publisher draft --plan' (do NOT run publish, push, open a PR, or mark-processed). Show me the study classification, matched wiki page, validation result, and proposed Markdown diff."
-    ;;
-  local-only)
-    FINAL_RULE="After dry-run 'wiki-research-publisher draft --plan' validates cleanly, run 'wiki-research-publisher publish --plan /tmp/plan.json --repo \"\$RESEARCH_WIKI_REPO\" --domain \"\$RESEARCH_WIKI_DOMAIN\" --local-only' (do NOT push, open a PR, or mark-processed). Report the isolated branch name, commit SHA, and Markdown diff."
-    ;;
-  publish)
-    FINAL_RULE="After dry-run 'wiki-research-publisher draft --plan' validates cleanly, run 'wiki-research-publisher publish --plan /tmp/plan.json --repo \"\$RESEARCH_WIKI_REPO\" --domain \"\$RESEARCH_WIKI_DOMAIN\"' to open a DRAFT PR (never pass --ready or merge). Report the draft PR URL and summary."
-    ;;
-esac
-
-if [[ "$BACKLOG" -eq 1 ]]; then
-  TARGET_BLOCK="Pick 1 unprocessed 'selected' article from scholar-alerts (do NOT run 'scholar-alerts sync' first) and run steps 2 through 7 using the single-session --plan workflow."
-else
-  TARGET_BLOCK="Process this ad-hoc article (skip Step 1 scholar-alerts and Step 8 mark-processed):
-$URL
-
-Run steps 2 through 7 using the single-session --plan workflow."
-fi
-
-PROMPT="Use the research-pipeline skill. All required environment variables (SCHOLAR_ALERTS_DB, RESEARCH_WIKI_REPO, RESEARCH_WIKI_DOMAIN, RESEARCH_WIKI_CACHE, RESEARCH_POLICY_FILE, SOURCE_ARCHIVE_DIR) are already exported in your shell.
-
-$TARGET_BLOCK
-
-$FINAL_RULE"
-
-if [[ "$PRINT_ONLY" -eq 1 ]]; then
-  echo "=== ENV ($ENV_FILE) ==="
-  env | grep -E '^(SCHOLAR_ALERTS_|RESEARCH_WIKI_|RESEARCH_POLICY_|RESEARCH_SKILL_|SOURCE_ARCHIVE_|PROTON_DRIVE_|UNPAYWALL_)' | sort
-  echo ""
-  echo "=== PROMPT ==="
-  printf '%s\n' "$PROMPT"
+if [[ "$PRINT_ONLY" == 1 ]]; then
+  echo "Mode $MODE. Check source and scope, verify archive, match a page, draft locally, validate evidence and independently review. Only --publish can open a draft PR."
   exit 0
 fi
-
-CMD=("$RUNNER" --effort "$EFFORT")
-if [[ "$JSON_EVENTS" -eq 1 ]]; then
-  CMD+=(--json)
+if [[ "$BACKLOG" == 1 ]]; then
+  row="$(scholar-alerts articles --status selected --unprocessed --limit 1 | jq -ce '.result.articles[0] // empty')" || { echo "No selected article." >&2; exit 1; }
+  URL="$(jq -er '.url' <<< "$row")"
+  RESEARCH_INPUT_TITLE="$(jq -r '.title // ""' <<< "$row")"
+  RESEARCH_INPUT_DOI="$(jq -r '.doi // ""' <<< "$row")"
+  export RESEARCH_INPUT_TITLE RESEARCH_INPUT_DOI
 fi
-CMD+=(-p "$PROMPT")
-
-exec "${CMD[@]}"
+exec python3 "$(dirname "$(readlink -f "$0")")/../lib/controller.py" "$MODE" "$URL"
