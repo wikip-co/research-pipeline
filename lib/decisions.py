@@ -13,7 +13,7 @@ SUPPORT = ("Does the supplied evidence directly support the entire claim, with t
 
 
 def decision(text, question, *, port=8091, timeout=20):
-    payload = {"model": "clef-2", "state": {"message": text[:3500]},
+    payload = {"model": "nemotron-3.5-decision-8b-bf16" if port == 8095 else "clef-2", "state": {"message": text[:3500]},
                "questions": {"check": {"type": "noul", "instructions": question}}}
     conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
     start = time.monotonic()

@@ -1,4 +1,6 @@
 """Single-paper workflow. Model responses are data, never commands or file names."""
+import findings
+import review
 import hashlib
 import json
 import os
@@ -217,8 +219,11 @@ class Job:
         self.root = Path(os.getenv("RESEARCH_ARTICLE_DIR") or tempfile.mkdtemp(prefix="research-"))
         self.receipt = Path(os.getenv("RESEARCH_PUBLISH_RECEIPT") or self.root / "receipt.json")
         self.clef = os.getenv("RESEARCH_CLEF_MODE", "auto")
+        self.reviewed = Path(os.environ["RESEARCH_REVIEW_DIR"]) if os.getenv("RESEARCH_REVIEW_DIR") else None
+        self.share = os.getenv("RESEARCH_APPROVED_PDF")
         self.started_publish = False
-        self.trace = [dict(step="start", mode=mode, clef=self.clef)]
+        self.trace = [dict(step="start", mode=mode, clef=self.clef,
+                           draft_mode=os.getenv("RESEARCH_DRAFT_MODE","standard"))]
         if self.clef not in {"auto", "required", "off"} or self.receipt.exists():
             raise ValueError("Invalid decision mode or existing receipt")
         os.environ.update(LOCAL_LLM_BASE_URL="http://127.0.0.1:8080/v1", NO_PROXY="127.0.0.1",
@@ -238,14 +243,16 @@ class Job:
             code = result.get("code")
             if name in {"capture", "scrape"} and code == "challenge_blocked":
                 raise Hold("source_challenge")
-            if name == "capture" and code == "capture_error":
+            if name in {"capture", "capture_oa"} and code == "capture_error":
                 raise Hold("capture_failed")
-            if name == "publish" and result.get("details", {}).get("duplicate_pr"):
+            if name in {"preflight", "publish"} and result.get("details", {}).get("duplicate_pr"):
+                if name == "publish" and self.share:
+                    raise Hold("archive_shared_before_conflict")
                 self.started_publish = False  # Publisher detected conflict before any git write.
                 raise Hold("deferred")
             if name in ("draft", "corrected") and "publish" in result.get("result", {}):
                 raise Hold("validation_review")
-            if name == "verify" and result.get("code") == "capture_error":
+            if name in {"verify", "verify_oa"} and result.get("code") == "capture_error":
                 raise Hold("unusable_archive")
             if name in {"draft", "corrected"} and result.get("code") == "plan_validation_error":
                 raise Hold("target_review")
@@ -288,15 +295,51 @@ class Job:
         score = self.fit("abstract", article["title"] + "\n" + article["abstract"]) if article.get("abstract") else None
         if score is not None and score < .5:
             raise Hold("scope_review")
+        if self.reviewed:
+            prior = json.loads((self.reviewed / "packet.json").read_text())
+            if prior["doi"] != doi or self.url != prior["url"]:
+                raise Hold("identity_review")
+            article["archive_sha256"] = prior["archive_sha256"]
+            return article, prior["archive_metadata"]
         args = ["source-archiver", "capture", self.url, "--doi", doi, "--title", article["title"],
                 "--output-dir", os.environ["SOURCE_ARCHIVE_DIR"]]
         if urlsplit(self.url).hostname == "pmc.ncbi.nlm.nih.gov":
-            args.extend(["--tiers", "native_pdf,unpaywall_pdf,chromium_pdf,http_raw,pmc_bioc"])
+            args.extend(["--tiers", "native_pdf,unpaywall_pdf,chromium_pdf,http_raw,pmc_bioc,europe_pmc"])
         pdf = article.get("citation_pdf_url", "")
         if pdf.startswith(("https://", "http://")):
             args += ["--pdf-url", pdf]
-        archive = self.call("capture", *args)
+        try:
+            archive = self.call("capture", *args)
+        except Hold as exc:
+            if str(exc) not in {"capture_failed", "source_challenge"}:
+                raise
+            return article, self.open_archive(article, exc)
         return article, archive["metadata_path"]
+
+    def open_archive(self, article, original):
+        pubmed = (article.get("external_metadata") or {}).get("pubmed") or {}
+        pmcid = pubmed.get("pmcid", "")
+        if (not re.fullmatch(r"PMC[0-9]+", pmcid)
+                or pubmed.get("doi", "").casefold() != article["doi"].casefold()
+                or urlsplit(self.url).hostname == "pmc.ncbi.nlm.nih.gov"
+                or (self.root / "capture_oa.json").exists()):
+            raise original
+        source = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmcid}/"
+        result = self.call("capture_oa", "source-archiver", "capture", source, "--tiers", "pmc_bioc,europe_pmc",
+                           "--title", article["title"], "--doi", article["doi"],
+                           "--output-dir", os.environ["SOURCE_ARCHIVE_DIR"])
+        return result["metadata_path"]
+
+    def verify_archive(self, article, meta, suffix=""):
+        metadata = json.loads(Path(meta).read_text())
+        if (article["doi"].casefold() != metadata["doi"].casefold() or
+                article.get("archive_sha256", metadata["sha256"]) != metadata["sha256"]):
+            raise Hold("identity_review")
+        body = self.root / f"article{suffix}.txt"
+        verification = self.call("verify"+suffix, "source-archiver", "verify", meta, "--text-out", body)
+        if verification["coverage"] != "full":
+            raise Hold("partial_source")
+        return body, verification
 
     def run(self, replay=None):
         if replay:
@@ -308,14 +351,13 @@ class Job:
             check_source(article)
         else:
             article, meta = self.collect()
-        metadata = json.loads(Path(meta).read_text())
-        if (article["doi"].casefold() != metadata["doi"].casefold() or
-                article.get("archive_sha256", metadata["sha256"]) != metadata["sha256"]):
-            raise Hold("identity_review")
-        body = self.root / "article.txt"
-        verification = self.call("verify", "source-archiver", "verify", meta, "--text-out", body)
-        if verification["coverage"] != "full":
-            raise Hold("partial_source")
+        try:
+            body, verification = self.verify_archive(article, meta)
+        except Hold as exc:
+            if replay or self.reviewed or str(exc) not in {"partial_source", "unusable_archive"}:
+                raise
+            meta = self.open_archive(article, exc)
+            body, verification = self.verify_archive(article, meta, "_oa")
         text = normalized(body.read_text())
         if replay or not article.get("abstract"):
             score = self.fit("archive", article["title"] + "\n" + text[:3000])
@@ -357,13 +399,30 @@ class Job:
                 "--candidates-json", self.root / "candidates.json", "--policy", os.environ["RESEARCH_POLICY_FILE"]]
         if skill := os.getenv("RESEARCH_SKILL_FILE"):
             opts.extend(["--skill", skill])
+        frozen = None
         draft_args = ["--backend", "local"]
-        if replay and os.getenv("RESEARCH_REPLAY_PLAN"):
+        if self.reviewed:
+            draft_args = ["--plan", self.reviewed / "plan.json"]
+        elif replay and os.getenv("RESEARCH_REPLAY_PLAN"):
             draft_args = ["--plan", os.environ["RESEARCH_REPLAY_PLAN"]]
+        elif os.getenv("RESEARCH_DRAFT_MODE", "standard") == "evidence":
+            started = time.monotonic()
+            try:
+                proposed = findings.generate(
+                    packet, candidates, local_json, lambda key, data: save(self.root / (key + ".json"), data),
+                    budget=int(os.getenv("RESEARCH_EVIDENCE_CHARS", "18000")),
+                    policy=Path(os.environ["RESEARCH_POLICY_FILE"]).read_text())
+            except findings.Review as exc:
+                raise Hold(str(exc)) from exc
+            finally:
+                self.trace.append(dict(step="extract_and_compose", seconds=round(time.monotonic()-started, 2)))
+            frozen = json.loads((self.root / "records.json").read_text())
+            save(self.root / "proposal.json", proposed)
+            draft_args = ["--plan", self.root / "proposal.json"]
         try:
             draft = self.call("draft", "wiki-research-publisher", "draft", *opts, *draft_args)
         except Hold as exc:
-            if str(exc) != "validation_review" or draft_args[0] == "--plan":
+            if str(exc) != "validation_review" or (draft_args[0] == "--plan" and not frozen):
                 raise
             failed = json.loads((self.root / "draft.json").read_text())["result"]
             errors = failed["publish"]["validation"]["errors"]
@@ -371,13 +430,28 @@ class Job:
                 raise
             start = time.monotonic()
             try:
-                revised = revise(failed["plan"], packet, errors)
+                if frozen:
+                    if any("conflicting_source_statistics" in e for e in errors):
+                        raise
+                    revised = findings.write(
+                        packet, frozen["target"], frozen["findings"], local_json,
+                        lambda key, data: save(self.root / (key + ".json"), data),
+                        Path(os.environ["RESEARCH_POLICY_FILE"]).read_text(),
+                        dict(errors=errors, previous=[b["text"] for b in failed["plan"]["bullets"]],
+                             instruction="Fix these errors. Remove unsupported numbers. Preserve outcome IDs."))
+                else:
+                    revised = revise(failed["plan"], packet, errors)
+            except findings.Review as error:
+                raise Hold(str(error)) from error
             finally:
                 self.trace.append(dict(step="revision", seconds=round(time.monotonic()-start, 2)))
             save(self.root / "revision.json", revised)
             draft = self.call("corrected", "wiki-research-publisher", "draft", *opts,
                               "--plan", self.root / "revision.json")
         plan = draft["plan"]
+        if frozen and [(b["source_quote"], b.get("certainty_quote","")) for b in plan["bullets"]] != [
+                (r["source"]["quote"], (r["qualifier"] or {}).get("quote","")) for r in frozen["findings"]]:
+            raise Hold("evidence_changed")
         save(self.root / "plan.json", plan)
         locations = evidence(plan, packet, candidates)
         save(self.root / "evidence.json", {"archive_sha256": packet["archive_sha256"], "claims": locations})
@@ -392,7 +466,13 @@ class Job:
         if self.clef != "off":
             if any(len(i["context"]) + len(i["text"]) + len(i["certainty_quote"]) > 3399 for i in locations):
                 raise Hold("evidence_length_review")
-            scores = [support(item["text"], item["context"] + "\n" + item["certainty_quote"]) for item in locations]
+            try:
+                scores = [support(item["text"], item["context"] + "\n" + item["certainty_quote"]) for item in locations]
+            except (OSError, HTTPException, ValueError, KeyError, TypeError):
+                self.trace.append(dict(step="support", unavailable=True))
+                if self.clef == "required":
+                    raise Hold("clef_unavailable")
+                scores = []
             save(self.root / "support.json", scores)
             if any(s["p"] < .5 for s in scores):
                 raise Hold("support_review")
@@ -402,8 +482,14 @@ class Job:
         save(self.root / "audit.json", audit)
         if not approved(audit, len(locations)):
             raise Hold("evidence_review")
+        approval = review.manifest(packet, plan, base, draft["publish"]["diff"])
+        save(self.root / "review.json", approval)
+        if self.reviewed and approval != json.loads((self.reviewed / "review.json").read_text()):
+            raise Hold("review_changed")
         if self.mode == "draft":
             return draft["publish"]
+        if frozen and self.mode == "publish":
+            raise Hold("review_required")
         if git_base(self.repo, refresh=self.mode == "publish") != base:
             raise Hold("base_changed")
         if self.mode == "publish":
@@ -415,11 +501,42 @@ class Job:
                 opened = json.loads(query.stdout)
                 if not isinstance(opened, list) or len(opened) >= limit:
                     raise Hold("deferred")
+        if self.share:
+            preflight = self.call("preflight", "wiki-research-publisher", "draft", *opts, "--check-open-pr",
+                                  "--plan", self.root / "plan.json")
+            if preflight["publish"]["diff"] != draft["publish"]["diff"]:
+                raise Hold("review_changed")
+            draft = self.attach_copy(packet, draft, opts)
         diff_hash = hashlib.sha256(draft["publish"]["diff"].encode()).hexdigest()
         opts += ["--expected-diff-sha256", diff_hash]
         self.started_publish = True
         return self.call("publish", "wiki-research-publisher", "publish", *opts, "--plan", self.root / "plan.json",
                          *(["--local-only"] if self.mode == "local-only" else []))
+
+    def attach_copy(self, packet, draft, opts):
+        if self.mode != "publish" or not self.reviewed or self.share != packet["archive_sha256"]:
+            raise Hold("archive_approval_required")
+        meta = Path(packet["archive_metadata"])
+        pdf = meta.parent / Path(json.loads(meta.read_text())["archive_filename"]).name
+        if pdf.suffix.lower() != ".pdf":
+            raise Hold("archive_format_review")
+        # An interrupted share may have produced a public URL even without a receipt.
+        self.started_publish = True
+        result = self.call("proton", "source-archiver", "upload", pdf, "--share-verified-pdf", self.share,
+                           "--proton-root", os.getenv("PROTON_DRIVE_REMOTE_ROOT") or os.getenv("PROTON_DRIVE_ROOT")
+                           or "/my-files/wikip-co/research", timeout=600)
+        url = result["public_url"]
+        if result["sha256"] != self.share or not result["uploaded"]:
+            raise Hold("archive_receipt_mismatch")
+        updated = self.root / "packet-with-archive.json"
+        save(updated, dict(packet, archive_url=url))
+        opts[opts.index("--packet")+1] = updated
+        rendered = self.call("with_copy", "wiki-research-publisher", "draft", *opts,
+                             "--plan", self.root / "plan.json")
+        if (rendered["plan"] != draft["plan"] or not review.only_copy_changed(
+                draft["publish"]["diff"], rendered["publish"]["diff"], url)):
+            raise Hold("archive_diff_changed")
+        return rendered
 
     def execute(self, replay=None):
         try:

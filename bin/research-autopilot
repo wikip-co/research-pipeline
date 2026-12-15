@@ -329,8 +329,46 @@ CANDIDATES_JSON="$("${QUERY_CMD[@]}")"
 TOTAL_FETCHED="$(printf '%s' "$CANDIDATES_JSON" | jq '.result.articles | length')"
 echo "Fetched $TOTAL_FETCHED unprocessed 'selected' candidates from scholar-alerts (open PRs: $OPEN_PRS_START / $MAX_OPEN_PRS)."
 
+# Own only services started by this phase. Never displace an existing model.
+if [[ "${RESEARCH_TRIAGE_BACKEND:-off}" != off && "$TOTAL_FETCHED" != 0 ]]; then
+  triage_owns_service=0
+  triage="$(dirname "$(readlink -f "$0")")/../lib/triage.py"
+  if [[ "${RESEARCH_TRIAGE_BACKEND}" == nemotron && "${RESEARCH_TRIAGE_START:-0}" == 1 &&
+        "$ENSURE_LLM" == 1 && "$PRINT_PLAN_ONLY" == 0 ]]; then
+    busy=0
+    for service in research-llm clef2-llm clef2-backbone inkling-llm medgemma-llm nemotron-decision; do
+      case "$(systemctl --user is-active "$service.service" 2>/dev/null || true)" in
+        inactive|failed) ;;
+        *) busy=1 ;;
+      esac
+    done
+    for port in 8080 8081 8082 8090 8091 8095; do
+      if curl --noproxy '*' -s --max-time 2 "http://127.0.0.1:$port/health" >/dev/null; then busy=1; fi
+    done
+    if [[ "$busy" == 0 ]]; then
+      triage_owns_service=1
+      trap 'systemctl --user stop nemotron-decision.service' EXIT
+      systemctl --user start nemotron-decision.service || echo "Nemotron unavailable" >&2
+    fi
+  fi
+  if prioritized="$(python3 "$triage" "$RUN_LOG_DIR/triage.json" <<< "$CANDIDATES_JSON")"; then
+    CANDIDATES_JSON="$prioritized"
+  else
+    echo "Triage failed. Keeping original order." >&2
+  fi
+  if [[ "$triage_owns_service" == 1 ]]; then
+    systemctl --user stop nemotron-decision.service
+    trap - EXIT
+  fi
+fi
+
 # 4. Ensure local LLM is healthy before entering the batch loop
 if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+  if [[ "$(systemctl --user is-active nemotron-decision.service 2>/dev/null || true)" =~ ^(active|activating|deactivating|reloading)$ ]] ||
+     curl --noproxy '*' -s --max-time 2 http://127.0.0.1:8095/health | grep -qi nemotron; then
+    echo "Externally managed Nemotron is running. Leaving it alone." >&2
+    exit 1
+  fi
   ensure_local_llm
   if [[ "${RESEARCH_CLEF_START:-0}" == 1 && "${RESEARCH_CLEF_MODE:-auto}" != off && "$ENSURE_LLM" == 1 ]]; then
     if systemctl --user is-active --quiet medgemma-llm.service inkling-llm.service; then

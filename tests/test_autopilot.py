@@ -28,7 +28,19 @@ class Batch(unittest.TestCase):
 if [[ "$3" == branch ]]; then echo main; fi
 if [[ "$3" == rev-parse ]]; then echo abc; fi
 """)
-            tool("curl", """echo '"ok"'""")
+            tool("systemctl", """
+if [[ $2 == is-active ]]; then
+  if [[ "$CASE" == busy && "$3" == research-llm.service ]]; then echo active; else echo inactive; fi
+  exit
+fi
+echo "$2 $3" >> changed
+""")
+            tool("curl", """
+if [[ "$CASE" == idle || "$CASE" == busy ]]; then
+  if [[ "$*" == *--noproxy* ]]; then exit 1; fi
+  if [[ "$CASE" == idle && ! -f changed ]]; then exit 1; fi
+fi
+echo '"ok"'""")
             tool("markdown-wiki-tools", """echo '{"result":{"exists":false}}'""")
             tool("scholar-alerts", """
 if [[ $1 == articles ]]; then cat articles; else
@@ -58,8 +70,15 @@ if [[ "$CASE" == late_error ]]; then exit 2; fi
             env = dict(PATH=f"{root}:/usr/bin:/bin", HOME=path, CASE=mode,
                        RESEARCH_PIPELINE_ENV=str(root/"env"), XDG_RUNTIME_DIR=path,
                        WORKSPACE_ROOT=path)
+            if mode in {"busy", "idle"}:
+                env.update(RESEARCH_TRIAGE_BACKEND="nemotron", RESEARCH_TRIAGE_START="1")
             proc = subprocess.run([runner, "--no-sync", "--max-per-run", "1"], cwd=root,
                                   env=env, text=True, capture_output=True, timeout=10)
+            if mode == "busy":
+                self.assertFalse((root/"changed").exists())
+            elif mode == "idle":
+                self.assertEqual((root/"changed").read_text().splitlines(),
+                                 ["start nemotron-decision.service","stop nemotron-decision.service"])
             digest = next((root/"logs").glob("*.md")).read_text()
             marked = (root/"marked").read_text() if (root/"marked").exists() else ""
             return proc.returncode, marked, (root/"attempts").read_text().splitlines(), digest
@@ -89,3 +108,7 @@ if [[ "$CASE" == late_error ]]; then exit 2; fi
     def test_exclusions_are_durable(self):
         code, marked, attempts, digest = self.batch("held")
         self.assertEqual((code, marked, attempts), (0, "2\n", ["https://example.org/2"]), digest)
+
+    def test_triage_only_manages_its_own_service(self):
+        for mode in ("busy","idle"):
+            self.assertEqual(self.batch(mode)[0],0)

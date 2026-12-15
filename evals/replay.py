@@ -12,6 +12,8 @@ def attempt(packet, directory, mode, clef, *, timeout=650):
     directory.mkdir(mode=0o700)
     env = dict(os.environ, RESEARCH_ARTICLE_DIR=str(directory),
                RESEARCH_CLEF_MODE=clef, RESEARCH_FOCUSED_EXCERPTS=str(int(mode == "focused")))
+    if mode == "evidence":
+        env["RESEARCH_DRAFT_MODE"] = "evidence"
     for key in ("RESEARCH_REPLAY_PLAN", "RESEARCH_PUBLISH_RECEIPT", "RESEARCH_INPUT_TITLE", "RESEARCH_INPUT_DOI"):
         env.pop(key, None)
     if mode == "fixed":
@@ -51,7 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packets", type=Path, nargs="+", help="Archived packet.json files")
     parser.add_argument("--out", required=True, type=Path, help="New private results directory")
-    parser.add_argument("--mode", choices=("fixed", "default", "focused", "paired"), default="fixed",
+    parser.add_argument("--mode", choices=("fixed", "default", "focused", "paired", "evidence"), default="fixed",
                         help="fixed reads plan.json alongside each packet. paired alternates generation order.")
     parser.add_argument("--clef", choices=("required", "auto", "off"), default="required")
     args = parser.parse_args()
@@ -69,7 +71,8 @@ def main():
                 row = attempt(packet.resolve(), out / f"{i:03d}-{mode}", mode, args.clef)
                 if hashlib.sha256(packet.read_bytes()).hexdigest() != before:
                     raise RuntimeError("Packet changed during benchmark")
-                row.update(case=i, packet_sha256=before, mode=mode, clef=args.clef)
+                row.update(case=i, packet_sha256=before, mode=mode, clef=args.clef,
+                           draft_mode="evidence" if mode=="evidence" else os.getenv("RESEARCH_DRAFT_MODE","standard"))
                 print(json.dumps(row), file=stream, flush=True)
                 print(i, mode, row["outcome"], flush=True)
                 failed |= row.get("exit", 1) != 0 or row["outcome"] in {"unexpected_result", "invalid_output"}

@@ -116,6 +116,8 @@ research-test --print-prompt "https://example.org/paper"
 
 ## How the controller works
 
+See the [evidence-first workflow](evals/evidence-phase.md) for reviewed drafts, public PDF copies, optional title triage and evaluation commands.
+
 The controller runs the CLIs directly. It hashes the reviewed diff and the publisher verifies that hash before making a commit. It sends article content to Qwen on loopback port 8080 with no shell tools. Install Poppler for PDF extraction. Run the matching editable versions of the tools. The old effort flag is accepted for launcher compatibility and has no effect. Output is JSON. The path in `artifacts` points to a private directory. A successful command can return an intentional skip. Inspect `result.action` and `result.disposition`.
 
 1. Check withdrawal flags, Crossref publication relations and preprint identifiers. Review preprints separately. A registry link is a lead for a fresh capture. The runner never silently substitutes another paper.
@@ -126,7 +128,7 @@ The controller runs the CLIs directly. It hashes the reviewed diff and the publi
 
 ### Optional Clef-2
 
-`RESEARCH_CLEF_MODE=auto` uses the local service when available. Use `off` to omit it, or `required` to stop on a failed initial decision. The batch launcher can start the installed services on demand with `RESEARCH_CLEF_START=1`. It checks for Inkling and MedGemma conflicts. Use `--no-start-llm` to prevent startup. Nothing enables services at boot. Calls run sequentially. An unavailable decision during claim review holds the paper.
+`RESEARCH_CLEF_MODE=auto` uses the local service when available. Use `off` to omit it, or `required` to stop on a failed initial decision. The batch launcher can start the installed services on demand with `RESEARCH_CLEF_START=1`. It checks for Inkling and MedGemma conflicts. Use `--no-start-llm` to prevent startup. Nothing enables services at boot. Calls run sequentially. Required mode holds on an unavailable support check. Auto mode records the outage and continues to the separate audit.
 
 The diagnostic evaluation scores titles separately. In the controller, abstract or archive scores and claim support below 0.5 send the item for review. Probabilities are uncalibrated. The small recorded evaluations in [evals](evals/) exercise this workstation's archived batch and synthetic counterexamples. No decision alone authorizes publication.
 

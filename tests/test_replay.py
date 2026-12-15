@@ -47,3 +47,14 @@ class Replay(unittest.TestCase):
     def test_timeout_cannot_count_as_candidate(self):
         with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("runner", 1)):
             self.assertEqual(self.run_case()["outcome"], "timeout")
+
+
+class Metrics(unittest.TestCase):
+    def test_seconds_per_accepted_includes_holds_and_needs_adjudication(self):
+        import runpy
+
+        summary = runpy.run_path(str(Path(__file__).resolve().parents[1]/"evals/summarize.py"))["summary"]
+        rows = [dict(mode="evidence",case=0,outcome="candidate",seconds=7),
+                dict(mode="evidence",case=1,outcome="scope_review",seconds=3)]
+        self.assertIsNone(summary(rows,{})[0]["seconds_per_accepted"])
+        self.assertEqual(summary(rows,{"evidence":{"0":"accept"}})[0]["seconds_per_accepted"],10)

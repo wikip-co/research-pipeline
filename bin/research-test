@@ -7,6 +7,8 @@ MODE="draft"
 BACKLOG=0
 PRINT_ONLY=0
 REPLAY=""
+REVIEWED=""
+SHARE=""
 URL=""
 
 usage() {
@@ -18,6 +20,8 @@ Run the bounded local research controller on a single ad-hoc URL
 or the next unprocessed 'selected' article from scholar-alerts.
 
 Options:
+  --reviewed DIR       Recheck a previously validated dry run against fresh metadata and the saved archive.
+  --share-proton HASH  With --reviewed and --publish, share this approved PDF SHA-256 as a public copy.
   --backlog            Pick 1 unprocessed 'selected' article from scholar-alerts.
   --local-only         Run through 'wiki-research-publisher publish --plan --local-only'
                        (commits to an isolated branch without pushing or opening a PR).
@@ -39,6 +43,8 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --reviewed) REVIEWED="$2"; shift 2 ;;
+    --share-proton) SHARE="$2"; shift 2 ;;
     --replay) REPLAY="$2"; shift 2 ;;
     --backlog) BACKLOG=1; shift ;;
     --local-only) MODE="local-only"; shift ;;
@@ -62,6 +68,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$SHARE" && ( "$MODE" != publish || -z "$REVIEWED" || ! "$SHARE" =~ ^[a-f0-9]{64}$ ) ]]; then
+  echo "Sharing requires a reviewed PDF hash and explicit publication." >&2
+  exit 2
+fi
+if [[ -n "$REVIEWED" ]]; then
+  [[ -z "$REPLAY" && -z "$URL" && "$BACKLOG" == 0 ]] || exit 2
+  URL="$(jq -er '.url' "$REVIEWED/packet.json")"
+fi
 if [[ -n "$REPLAY" ]]; then
   [[ "$MODE" == draft && -z "$URL" && "$BACKLOG" == 0 ]] || { echo "Replay is dry-run only." >&2; exit 2; }
   MODE=replay
@@ -98,4 +112,5 @@ if [[ "$BACKLOG" == 1 ]]; then
   RESEARCH_INPUT_DOI="$(jq -r '.doi // ""' <<< "$row")"
   export RESEARCH_INPUT_TITLE RESEARCH_INPUT_DOI
 fi
+export RESEARCH_REVIEW_DIR="$REVIEWED" RESEARCH_APPROVED_PDF="$SHARE"
 exec python3 "$(dirname "$(readlink -f "$0")")/../lib/controller.py" "$MODE" "$URL"
