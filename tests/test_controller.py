@@ -106,3 +106,15 @@ class Review(unittest.TestCase):
         with patch("controller.local_json", return_value={"bullets": [{}]}), self.assertRaisesRegex(c.Hold, "revision_format_review"):
             c.revise({"bullets": [{"source_quote": "sample"}]}, {"body_markdown": "sample"}, [])
         self.assertFalse(c.approved([], 1))
+
+    def test_constrained_revision_preserves_target_and_can_decline(self):
+        item = dict.fromkeys(c._REVISION_FIELDS, "")
+        item.update(source_quote="Quoted intervention outcome.", text="Grounded finding.")
+        packet = {"body_markdown": "Quoted intervention outcome."}
+        plan = {"target_path": "unchanged.md", "bullets": [item]}
+        with patch("controller.local_json", return_value={"target_path": "altered", "bullets": [item]}) as model:
+            result = c.revise(plan, packet, [])
+            self.assertEqual(result["target_path"], "unchanged.md")
+            self.assertEqual(model.call_args.kwargs["schema"]["properties"]["bullets"]["maxItems"], 4)
+        with patch("controller.local_json", return_value={"bullets": []}), self.assertRaisesRegex(c.Hold, "revision_declined"):
+            c.revise(plan, packet, [])
