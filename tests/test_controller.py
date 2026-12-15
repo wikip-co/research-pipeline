@@ -104,5 +104,5 @@ class Review(unittest.TestCase):
 
     def test_bad_revision_is_reviewable(self):
         with patch("controller.local_json", return_value={"bullets": [{}]}), self.assertRaisesRegex(c.Hold, "revision_format_review"):
-            c.revise({}, {"body_markdown": "sample"}, [])
+            c.revise({"bullets": [{"source_quote": "sample"}]}, {"body_markdown": "sample"}, [])
         self.assertFalse(c.approved([], 1))

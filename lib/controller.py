@@ -132,7 +132,7 @@ def revise(plan, packet, errors):
     # Show the actual neighbourhood of a draft quote even deep in a long PDF.
     body = packet["body_markdown"]
     excerpts = [body[:5000]]
-    for item in plan["bullets"][:4]:
+    for item in plan.get("bullets", [])[:4]:
         quote = normalized(item.get("source_quote", ""))
         start = body.find(quote[:60])
         if len(quote) >= 15 and start >= 4000:
