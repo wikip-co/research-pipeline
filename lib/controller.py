@@ -43,7 +43,24 @@ def check_source(article):
 
 
 def normalized(text):
+    text = text.translate(str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"}))
     return " ".join(text.split())
+
+
+def locate(body, value, reason):
+    """Resolve typographic differences while recording the real archived span."""
+    quote = normalized(value)
+    offset = body.find(quote)
+    if len(quote) < 15:
+        raise Hold(reason)
+    if offset < 0:
+        # All substitutions preserve code point offsets, even with non-ASCII text.
+        fold = str.maketrans("‘’“”–—", "''\"\"--")
+        match = re.search(re.escape(quote.translate(fold)), body.translate(fold), re.I | re.ASCII)
+        if not match:
+            raise Hold(reason)
+        offset = match.start()
+    return offset, body[offset:offset + len(quote)]
 
 
 def evidence(plan, packet, candidates):
@@ -57,18 +74,22 @@ def evidence(plan, packet, candidates):
     if not 1 <= len(plan["bullets"]) <= 4:
         raise Hold("claim_count")
     for b in plan["bullets"]:
-        quote = normalized(b["source_quote"])
-        offset = body.find(quote)
-        if len(quote) < 15 or offset < 0:
-            raise Hold("quote_missing")
+        offset, quote = locate(body, b["source_quote"], "quote_missing")
         if b["heading"] not in {"## Healing Properties", "## Disease / Symptom Treatment", "## Side Effects", "## Adverse Reactions"}:
             raise Hold("heading_review")
+        # A bracketed numerical interval is prose. Keep rejecting Markdown links.
+        if "\n" in b["text"] or "\r" in b["text"]:
+            raise Hold("markup_review")
+        text = re.sub(r"\[\s*[−–+-]?\d+(?:\.\d+)?\s*,\s*[−–+-]?\d+(?:\.\d+)?\s*\](?!\s*[\[(])",
+                      "interval", b["text"])
         if any(re.search(r"[\r\n\[\]{}]|<(?!\s*\d)|https?://|!\(|^#|^---", value)
-               for value in [b["text"], b["subsection"], *plan["tags"]]):
+               for value in [text, b["subsection"], *plan["tags"]]):
             raise Hold("markup_review")
         certainty = normalized(b.get("certainty_quote", ""))
-        certainty_start = body.find(certainty) if certainty else None
-        if certainty and (certainty_start < 0 or len(certainty) > 900):
+        certainty_start = None
+        if certainty:
+            certainty_start, certainty = locate(body, certainty, "certainty_quote_missing")
+        if len(certainty) > 900:
             raise Hold("certainty_quote_missing")
         end = offset + len(quote)
         locations.append(dict(start=offset, end=end, text=b["text"], quote=quote,
@@ -108,8 +129,21 @@ def revise(plan, packet, errors):
         "from the source. Remove unsupported secondary outcomes, generic methods and use a separate exact certainty_quote "
         "if the GRADE assessment is in a different sentence. Preserve important null findings. Maximum four bullets and 40 words per bullet."
     )
-    data = dict(errors=errors, plan=plan, source=packet["body_markdown"][:6500])
+    # Show the actual neighbourhood of a draft quote even deep in a long PDF.
+    body = packet["body_markdown"]
+    excerpts = [body[:5000]]
+    for item in plan["bullets"][:4]:
+        quote = normalized(item.get("source_quote", ""))
+        start = body.find(quote[:60])
+        if len(quote) >= 15 and start >= 4000:
+            excerpts.append(body[start-200:start+1300])
+    data = dict(errors=errors, plan=plan, source_excerpts=excerpts)
     result = local_json(instructions, data, max_tokens=3000)
+    if not isinstance(result, dict) or not isinstance(result.get("bullets"), list):
+        raise Hold("revision_format_review")
+    if not result["bullets"] or not all(isinstance(b, dict) and b.get("source_quote") and b.get("text")
+                                        for b in result["bullets"]):
+        raise Hold("revision_format_review")
     return dict(plan, bullets=result["bullets"])
 
 
@@ -132,6 +166,8 @@ def verify_findings(packet, plan, locations):
 
 
 def approved(audit, count):
+    if not isinstance(audit, dict):
+        return False
     checks = audit.get("checks")
     return (audit.get("relevant") is True and audit.get("balanced") is True
             and isinstance(checks, list) and len(checks) == count > 0
@@ -180,6 +216,11 @@ class Job:
             raise Hold("tool_output_error")
         save(self.root / (name + ".json"), result)
         if proc.returncode or result.get("ok") is not True:
+            code = result.get("code")
+            if name in {"capture", "scrape"} and code == "challenge_blocked":
+                raise Hold("source_challenge")
+            if name == "capture" and code == "capture_error":
+                raise Hold("capture_failed")
             if name == "publish" and result.get("details", {}).get("duplicate_pr"):
                 self.started_publish = False  # Publisher detected conflict before any git write.
                 raise Hold("deferred")
@@ -192,11 +233,11 @@ class Job:
             raise Hold("tool_error")
         return result["result"]
 
-    def fit(self, name, text):
+    def fit(self, name, text, question=FIT):
         if self.clef == "off":
             return
         try:
-            score = decision(text, FIT)
+            score = decision(text, question)
         except (OSError, HTTPException, ValueError, KeyError):
             self.trace.append(dict(step=name, unavailable=True))
             if self.clef == "required":
@@ -230,6 +271,8 @@ class Job:
             raise Hold("scope_review")
         args = ["source-archiver", "capture", self.url, "--doi", doi, "--title", article["title"],
                 "--output-dir", os.environ["SOURCE_ARCHIVE_DIR"]]
+        if urlsplit(self.url).hostname == "pmc.ncbi.nlm.nih.gov":
+            args.extend(["--tiers", "native_pdf,unpaywall_pdf,chromium_pdf,http_raw,pmc_bioc"])
         pdf = article.get("citation_pdf_url", "")
         if pdf.startswith(("https://", "http://")):
             args += ["--pdf-url", pdf]
@@ -272,11 +315,16 @@ class Job:
         base = git_base(self.repo, refresh=self.mode == "publish")
         if self.call("duplicate", *wiki, "check-ref", article["doi"])["exists"]:
             raise Hold("already_cited")
+        signals = [f"{flag}={value}" for field, flag in (("publication_types", "--pub-type"), ("mesh_terms", "--mesh"))
+                   for value in (article.get(field) or [])[:32] if isinstance(value, str) and len(value) < 250]
         classification = self.call("classification", "study-type-classifier", "classify", "--title", article["title"],
-                                   "--abstract", article.get("abstract", "")[:8000], "--body-file", body)
+                                   "--abstract", article.get("abstract", "")[:8000], "--body-file", body, *signals)
         self.trace.append(dict(step="source", base=base, model=os.environ["LOCAL_LLM_MODEL"],
                                archive_sha256=verification["sha256"]))
         packet = {k: article[k] for k in ("url", "title", "doi", "journal", "pub_date", "authors")}
+        for field in ("abstract", "publication_types", "mesh_terms"):
+            if article.get(field):
+                packet[field] = article[field]
         packet.update(body_markdown=text, coverage=verification["coverage"], archive_metadata=str(meta),
                       archive_sha256=verification["sha256"], study_type=classification["label"],
                       subject_scope=classification["scope"])
@@ -312,6 +360,14 @@ class Job:
         save(self.root / "plan.json", plan)
         locations = evidence(plan, packet, candidates)
         save(self.root / "evidence.json", {"archive_sha256": packet["archive_sha256"], "claims": locations})
+        if self.clef != "off":
+            target_score = self.fit("intervention", f"Page: {plan['target_entity']}\nStudy: {packet['title']}\n"
+                                    + (packet.get("abstract") or text[:1800]),
+                                    "Does the study test the proposed page substance, a preparation or extract "
+                                    "of it, or its active compound as an intervention? Accept equivalent names. "
+                                    "Reject if it is only a measured biomarker, outcome, background or mechanism.")
+            if target_score is not None and target_score < .5:
+                raise Hold("intervention_review")
         if self.clef != "off":
             if any(len(i["context"]) + len(i["text"]) + len(i["certainty_quote"]) > 3399 for i in locations):
                 raise Hold("evidence_length_review")

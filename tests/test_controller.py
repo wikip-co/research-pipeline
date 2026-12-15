@@ -84,3 +84,25 @@ class Review(unittest.TestCase):
             job = c.Job("publish", "https://example.org")
             with self.assertRaisesRegex(ValueError, "dry-run only"):
                 job.run("paper.json")
+
+    def test_interval_and_quote_offsets(self):
+        body = "A ﬁnding. Ginger’s effects were −2.0 in the trial."
+        packet = dict(body_markdown=c.normalized(body))
+        bullet = dict(source_quote="Ginger's effects were −2.0 in the trial.",
+                      text="Ginger reduced pain (95% CI [−3.0, −1.0]).",
+                      heading="## Healing Properties", subsection="Pain")
+        plan = dict(action="update_existing", target_path="a.md", target_entity="Ginger", tags=[], bullets=[bullet])
+        matches = [dict(path="a.md", title="Ginger")]
+        loc = c.evidence(plan, packet, matches)[0]
+        self.assertEqual(packet["body_markdown"][loc["start"]:loc["end"]], loc["quote"])
+        self.assertIn("Ginger’s", loc["quote"])
+        for text in ["[1, 2](bad)", "[1, 2][ref]", "[1,\n2]", "## [1,2]", "[danger]"]:
+            with self.assertRaisesRegex(c.Hold, "markup_review"):
+                c.evidence(dict(plan, bullets=[dict(bullet, text=text)]), packet, matches)
+        with self.assertRaisesRegex(c.Hold, "quote_missing"):
+            c.locate(packet["body_markdown"], bullet["source_quote"].replace("−", ""), "quote_missing")
+
+    def test_bad_revision_is_reviewable(self):
+        with patch("controller.local_json", return_value={"bullets": [{}]}), self.assertRaisesRegex(c.Hold, "revision_format_review"):
+            c.revise({}, {"body_markdown": "sample"}, [])
+        self.assertFalse(c.approved([], 1))
