@@ -71,3 +71,29 @@ The older development runner recorded the environment-selected writer under its 
 ## Startup and handoff
 
 The final unit used the same checkpoint with direct GPU placement, sequential weight loading, a 180-second deadline and a listener opened after warmup. The lab harness returned 36/36 functional, 11/11 difficult, 20/21 pipeline and 12/12 editorial notice cases. Each of the 53 paired shadow probabilities matched across the initial, direct and sequential configurations. The final single-question median was 304 ms, with p90 of 370 ms. Measured load time varied from about 39 to 110 seconds on the final unit. A previous configuration hit its 120-second startup deadline after switching models. Starting the service to prioritize a few titles costs more time than the per-request savings in this sample. A bounded batch verified that the service stopped before the generator started. A separate test exercised fallback to an already running Clef instance.
+
+## December 15 follow-up
+
+The frozen title set has 82 unique titles. Labels were assigned before scoring, using the title alone to decide which alerts to prioritize for Natural Healing. They are provisional AI editorial judgments. Keep the original alert snapshot private. The TSV contains row numbers, labels and hashes. A changed title stops the comparison. Run the following pair once per backend with the corresponding decision service running alone.
+
+```bash
+python3 evals/holdout.py "$BACKEND" "$SNAPSHOT" > "$PRIVATE/$BACKEND.titles"
+python3 evals/contrasts.py "$BACKEND" > "$PRIVATE/$BACKEND.claims"
+python3 evals/decision_metrics.py "$PRIVATE/clef.titles" "$PRIVATE/nemotron.titles"
+python3 evals/decision_metrics.py "$PRIVATE/clef.claims" "$PRIVATE/nemotron.claims"
+```
+
+| Task | Model | Incorrectly accepted | Incorrectly rejected |
+| --- | --- | ---: | ---: |
+| Prioritize alert | Clef | 6/31 | 0/51 |
+| Prioritize alert | Nemotron | 5/31 | 0/51 |
+| Support synthetic claim | Clef | 1/12 | 1/12 |
+| Support synthetic claim | Nemotron | 2/12 | 1/12 |
+
+The existing title thresholds stayed fixed. Both models prioritized some exposure and commentary papers. Both interpreted absent safety reporting as an absence of adverse events in the synthetic contrasts. Nemotron also accepted an equivalence claim from a nonsignificant difference. Both rejected a baseline comparison that described falling scores as improvement. That label is debatable without a scale direction. Keep the raw results for comparison. Continue to use the title model only for ordering.
+
+Two new acquisition batches contained 30 and 16 alerts. Browse ran on 26 of 46 and supplied the selected record eight times. The first pass verified 19 full texts and nine abstracts. Seven of these 28 records used Browse. Drafting was serial and separate from acquisition. A GPU interruption required a replacement run for one case. The resulting 28 drafts included one candidate, with both positive and null outcomes from an abstract. The 27 holds include four formatting failures subsequently fixed by removing a redundant heading prefix. Revalidation of those four checked source spans and rendering only.
+
+The repaired direct PDF route recovered one additional full text. That paper and four targeted replays produced four candidates. An editor flagged an incorrect test acronym in one, now rejected by the validator. The other three passed a source comparison, including two abstract summaries. These replays informed changes and cannot be pooled with first attempts to estimate production yield. No new benchmark drafts were published. The separately approved publication covers earlier reviewed edits only.
+
+An archive may now be a matching full capture, locally saved browser text or a separate hashed abstract. In the last case only that abstract supplies evidence. An evidence-first draft can retry once with a qualitative description, preserving the original result passages. Abstract and limited summaries disclose their coverage in the rendered citation. Recheck the exact draft before publication. Coverage, model scores and a successful build do not establish a claim's accuracy.

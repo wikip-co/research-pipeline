@@ -58,3 +58,14 @@ class Metrics(unittest.TestCase):
                 dict(mode="evidence",case=1,outcome="scope_review",seconds=3)]
         self.assertIsNone(summary(rows,{})[0]["seconds_per_accepted"])
         self.assertEqual(summary(rows,{"evidence":{"0":"accept"}})[0]["seconds_per_accepted"],10)
+
+
+class DecisionMetrics(unittest.TestCase):
+    def test_false_accepts_and_rejects_and_mismatched_runs(self):
+        from decision_metrics import compare
+        rows = [dict(case="x", expected=b, accepted=not b, backend="clef") for b in [True, False]]
+        result = compare(rows)["clef"]
+        self.assertEqual((result["false_accept"], result["false_reject"]), (1, 1))
+        for other in [[], rows[:1], rows*2]:
+            with self.assertRaises(ValueError):
+                compare(rows, [dict(r, backend="nemotron") for r in other])

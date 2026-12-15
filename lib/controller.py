@@ -241,7 +241,12 @@ class Job:
         save(self.root / (name + ".json"), result)
         if proc.returncode or result.get("ok") is not True:
             code = result.get("code")
-            if name in {"capture", "scrape"} and code == "challenge_blocked":
+            if name == "scrape" and code in {"fetch_error", "extraction_error"}:
+                issues = {i for attempt in result.get("details", {}).get("attempts", []) for i in attempt.get("issues", [])}
+                if issues & {"captcha_page", "robot_page", "challenge_page"}:
+                    raise Hold("source_challenge")
+                raise Hold("retrieval_review")
+            if name in {"capture", "capture_oa", "scrape"} and code == "challenge_blocked":
                 raise Hold("source_challenge")
             if name in {"capture", "capture_oa"} and code == "capture_error":
                 raise Hold("capture_failed")
@@ -252,7 +257,9 @@ class Job:
                 raise Hold("deferred")
             if name in ("draft", "corrected") and "publish" in result.get("result", {}):
                 raise Hold("validation_review")
-            if name in {"verify", "verify_oa"} and result.get("code") == "capture_error":
+            if name.startswith("verify") and code == "capture_error":
+                if any(word in result.get("error", "").lower() for word in ("checksum", "identity", "unrelated", "mismatch")):
+                    raise Hold("identity_review")
                 raise Hold("unusable_archive")
             if name in {"draft", "corrected"} and result.get("code") == "plan_validation_error":
                 raise Hold("target_review")
@@ -299,8 +306,13 @@ class Job:
             prior = json.loads((self.reviewed / "packet.json").read_text())
             if prior["doi"] != doi or self.url != prior["url"]:
                 raise Hold("identity_review")
+            article["coverage"] = prior.get("coverage")
             article["archive_sha256"] = prior["archive_sha256"]
             return article, prior["archive_metadata"]
+        return article, None
+
+    def capture(self, article):
+        doi = article["doi"]
         args = ["source-archiver", "capture", self.url, "--doi", doi, "--title", article["title"],
                 "--output-dir", os.environ["SOURCE_ARCHIVE_DIR"]]
         if urlsplit(self.url).hostname == "pmc.ncbi.nlm.nih.gov":
@@ -308,13 +320,71 @@ class Job:
         pdf = article.get("citation_pdf_url", "")
         if pdf.startswith(("https://", "http://")):
             args += ["--pdf-url", pdf]
+        return self.call("capture", *args)["metadata_path"]
+
+    def cached(self, article):
+        root = Path(os.environ["SOURCE_ARCHIVE_DIR"])
+        for path in sorted(root.glob("*/*/*/metadata.json"), reverse=True):
+            try:
+                meta = json.loads(path.read_text())
+                if (meta["doi"].casefold() == article["doi"].casefold()
+                        and normalized(meta["title"]).casefold() == normalized(article["title"]).casefold()
+                        and Path(meta["archive_filename"]).suffix in {".pdf", ".json", ".xml"}):
+                    return str(path)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+
+    def snapshot(self, article, *, abstract):
+        # Save the cited text separately from the page and its navigation.
+        text = normalized(article.get("abstract" if abstract else "body_markdown") or "")
+        if abstract:
+            if text.endswith(("...", "…")):
+                raise Hold("partial_source")
+            if not 300 <= len(text) <= 12000 or re.search(
+                    r"captcha|verify you are human|purchase access|preview of subscription|"
+                    r"sign in to|enable javascript|\bReferences\b|</?(?:div|h[1-6]|p|script|section)\b", text, re.I):
+                raise Hold("partial_source")
+            name = "source.abstract"
+            save(self.root / name, dict(title=article["title"], doi=article["doi"], text=text))
+        else:
+            name = "source.md"
+            (self.root / name).write_text(text, encoding="utf8")
+        digest = hashlib.sha256((self.root / name).read_bytes()).hexdigest()
+        meta = self.root / (name + ".json")
+        save(meta, dict(title=article["title"], doi=article["doi"], archive_filename=name,
+                        sha256=digest, backend=article.get("retrieval_backend"), url=self.url))
+        return str(meta.resolve())
+
+    def acquire(self, article):
+        cached = self.cached(article)
+        if cached:
+            try:
+                return cached, *self.verify_archive(article, cached, "_cache")
+            except Hold as exc:
+                if str(exc) not in {"partial_source", "unusable_archive", "identity_review"}:
+                    raise
+                self.trace.append(dict(step="cache_miss", reason=str(exc)))
         try:
-            archive = self.call("capture", *args)
+            meta = self.capture(article)
+            return meta, *self.verify_archive(article, meta)
         except Hold as exc:
-            if str(exc) not in {"capture_failed", "source_challenge"}:
+            if str(exc) not in {"capture_failed", "source_challenge", "partial_source", "unusable_archive"}:
                 raise
-            return article, self.open_archive(article, exc)
-        return article, archive["metadata_path"]
+            try:
+                meta = self.open_archive(article, exc)
+                return meta, *self.verify_archive(article, meta, "_oa")
+            except Hold as oa:
+                if str(oa) not in {"capture_failed", "source_challenge", "partial_source", "unusable_archive"}:
+                    raise
+        if (article.get("retrieval_backend") in {"browse", "remote_pdf"} or article.get("oa_pdf_recovered")) and not article.get("retrieval_issues"):
+            meta = self.snapshot(article, abstract=False)
+            try:
+                return meta, *self.verify_archive(article, meta, "_browser")
+            except Hold as exc:
+                if str(exc) not in {"partial_source", "unusable_archive"}:
+                    raise
+        meta = self.snapshot(article, abstract=True)
+        return meta, *self.verify_archive(article, meta, "_abstract")
 
     def open_archive(self, article, original):
         pubmed = (article.get("external_metadata") or {}).get("pubmed") or {}
@@ -337,7 +407,9 @@ class Job:
             raise Hold("identity_review")
         body = self.root / f"article{suffix}.txt"
         verification = self.call("verify"+suffix, "source-archiver", "verify", meta, "--text-out", body)
-        if verification["coverage"] != "full":
+        if verification["coverage"] == "abstract" and metadata["title"] != article["title"]:
+            raise Hold("identity_review")
+        if verification["coverage"] not in {"full", "abstract"}:
             raise Hold("partial_source")
         return body, verification
 
@@ -351,14 +423,13 @@ class Job:
             check_source(article)
         else:
             article, meta = self.collect()
-        try:
+        if meta:
             body, verification = self.verify_archive(article, meta)
-        except Hold as exc:
-            if replay or self.reviewed or str(exc) not in {"partial_source", "unusable_archive"}:
-                raise
-            meta = self.open_archive(article, exc)
-            body, verification = self.verify_archive(article, meta, "_oa")
+        else:
+            meta, body, verification = self.acquire(article)
         text = normalized(body.read_text())
+        if verification["coverage"] == "abstract":
+            article["abstract"] = text
         if replay or not article.get("abstract"):
             score = self.fit("archive", article["title"] + "\n" + text[:3000])
             if score is not None and score < .5:
@@ -386,7 +457,10 @@ class Job:
         for field in ("abstract", "publication_types", "mesh_terms"):
             if article.get(field):
                 packet[field] = article[field]
-        packet.update(body_markdown=text, coverage=verification["coverage"], archive_metadata=str(meta),
+        coverage = verification["coverage"]
+        if coverage == "full" and article.get("coverage") == "limited":
+            coverage = "limited"
+        packet.update(body_markdown=text, coverage=coverage, archive_metadata=str(meta),
                       archive_sha256=verification["sha256"], study_type=classification["label"],
                       subject_scope=classification["scope"])
         save(self.root / "packet.json", packet)
@@ -405,7 +479,7 @@ class Job:
             draft_args = ["--plan", self.reviewed / "plan.json"]
         elif replay and os.getenv("RESEARCH_REPLAY_PLAN"):
             draft_args = ["--plan", os.environ["RESEARCH_REPLAY_PLAN"]]
-        elif os.getenv("RESEARCH_DRAFT_MODE", "standard") == "evidence":
+        elif packet["coverage"] == "abstract" or os.getenv("RESEARCH_DRAFT_MODE", "standard") == "evidence":
             started = time.monotonic()
             try:
                 proposed = findings.generate(
@@ -419,6 +493,12 @@ class Job:
             frozen = json.loads((self.root / "records.json").read_text())
             save(self.root / "proposal.json", proposed)
             draft_args = ["--plan", self.root / "proposal.json"]
+        def limited_coverage():
+            if packet["coverage"] == "full":
+                packet["coverage"] = "limited"
+                (self.root / "packet.json").rename(self.root / "initial-packet.json")
+                save(self.root / "packet.json", packet)
+
         try:
             draft = self.call("draft", "wiki-research-publisher", "draft", *opts, *draft_args)
         except Hold as exc:
@@ -433,12 +513,12 @@ class Job:
                 if frozen:
                     if any("conflicting_source_statistics" in e for e in errors):
                         raise
+                    limited_coverage()
                     revised = findings.write(
                         packet, frozen["target"], frozen["findings"], local_json,
                         lambda key, data: save(self.root / (key + ".json"), data),
                         Path(os.environ["RESEARCH_POLICY_FILE"]).read_text(),
-                        dict(errors=errors, previous=[b["text"] for b in failed["plan"]["bullets"]],
-                             instruction="Fix these errors. Remove unsupported numbers. Preserve outcome IDs."))
+                        dict(errors=errors))
                 else:
                     revised = revise(failed["plan"], packet, errors)
             except findings.Review as error:
@@ -452,9 +532,7 @@ class Job:
         if frozen and [(b["source_quote"], b.get("certainty_quote","")) for b in plan["bullets"]] != [
                 (r["source"]["quote"], (r["qualifier"] or {}).get("quote","")) for r in frozen["findings"]]:
             raise Hold("evidence_changed")
-        save(self.root / "plan.json", plan)
         locations = evidence(plan, packet, candidates)
-        save(self.root / "evidence.json", {"archive_sha256": packet["archive_sha256"], "claims": locations})
         if self.clef != "off":
             target_score = self.fit("intervention", f"Page: {plan['target_entity']}\nStudy: {packet['title']}\n"
                                     + (packet.get("abstract") or text[:1800]),
@@ -463,32 +541,43 @@ class Job:
                                     "Reject if it is only a measured biomarker, outcome, background or mechanism.")
             if target_score is not None and target_score < .5:
                 raise Hold("intervention_review")
-        if self.clef != "off":
-            if any(len(i["context"]) + len(i["text"]) + len(i["certainty_quote"]) > 3399 for i in locations):
-                raise Hold("evidence_length_review")
+        try:
+            self.assess(packet, plan, locations)
+        except Hold as exc:
+            if (not frozen or str(exc) not in {"support_review", "evidence_review"}
+                    or (self.root / "revision.json").exists()):
+                raise
+            # One qualitative rewrite. Keep every outcome and its exact source.
+            self.trace.append(dict(step="qualitative_retry", reason=str(exc)))
+            save(self.root / "initial-plan.json", plan)
+            limited_coverage()
             try:
-                scores = [support(item["text"], item["context"] + "\n" + item["certainty_quote"]) for item in locations]
-            except (OSError, HTTPException, ValueError, KeyError, TypeError):
-                self.trace.append(dict(step="support", unavailable=True))
-                if self.clef == "required":
-                    raise Hold("clef_unavailable")
-                scores = []
-            save(self.root / "support.json", scores)
-            if any(s["p"] < .5 for s in scores):
-                raise Hold("support_review")
-        start = time.monotonic()
-        audit = verify_findings(packet, plan, locations)
-        self.trace.append(dict(step="audit", seconds=round(time.monotonic()-start, 2)))
-        save(self.root / "audit.json", audit)
-        if not approved(audit, len(locations)):
-            raise Hold("evidence_review")
+                revised = findings.write(
+                    packet, frozen["target"], frozen["findings"], local_json,
+                    lambda key, data: save(self.root / (key + ".json"), data),
+                    Path(os.environ["RESEARCH_POLICY_FILE"]).read_text(),
+                    dict(errors=[str(exc)]))
+            except findings.Review as error:
+                raise Hold(str(error)) from error
+            save(self.root / "revision.json", revised)
+            draft = self.call("corrected", "wiki-research-publisher", "draft", *opts,
+                              "--plan", self.root / "revision.json")
+            final = draft["plan"]
+            if [(b["source_quote"], b.get("certainty_quote", "")) for b in final["bullets"]] != [
+                    (b["source_quote"], b.get("certainty_quote", "")) for b in plan["bullets"]]:
+                raise Hold("evidence_changed")
+            plan = final
+            locations = evidence(plan, packet, candidates)
+            self.assess(packet, plan, locations, prefix="retry-")
+        save(self.root / "plan.json", plan)
+        save(self.root / "evidence.json", {"archive_sha256": packet["archive_sha256"], "claims": locations})
         approval = review.manifest(packet, plan, base, draft["publish"]["diff"])
         save(self.root / "review.json", approval)
         if self.reviewed and approval != json.loads((self.reviewed / "review.json").read_text()):
             raise Hold("review_changed")
         if self.mode == "draft":
             return draft["publish"]
-        if frozen and self.mode == "publish":
+        if self.mode == "publish" and not self.reviewed and (frozen or packet["coverage"] != "full"):
             raise Hold("review_required")
         if git_base(self.repo, refresh=self.mode == "publish") != base:
             raise Hold("base_changed")
@@ -512,6 +601,27 @@ class Job:
         self.started_publish = True
         return self.call("publish", "wiki-research-publisher", "publish", *opts, "--plan", self.root / "plan.json",
                          *(["--local-only"] if self.mode == "local-only" else []))
+
+    def assess(self, packet, plan, locations, prefix=""):
+        if self.clef != "off":
+            if any(len(i["context"]) + len(i["text"]) + len(i["certainty_quote"]) > 3399 for i in locations):
+                raise Hold("evidence_length_review")
+            try:
+                scores = [support(item["text"], item["context"] + "\n" + item["certainty_quote"]) for item in locations]
+            except (OSError, HTTPException, ValueError, KeyError, TypeError):
+                self.trace.append(dict(step="support", unavailable=True))
+                if self.clef == "required":
+                    raise Hold("clef_unavailable")
+                scores = []
+            save(self.root / (prefix + "support.json"), scores)
+            if any(s["p"] < .5 for s in scores):
+                raise Hold("support_review")
+        start = time.monotonic()
+        audit = verify_findings(packet, plan, locations)
+        self.trace.append(dict(step="audit", seconds=round(time.monotonic()-start, 2)))
+        save(self.root / (prefix + "audit.json"), audit)
+        if not approved(audit, len(locations)):
+            raise Hold("evidence_review")
 
     def attach_copy(self, packet, draft, opts):
         if self.mode != "publish" or not self.reviewed or self.share != packet["archive_sha256"]:

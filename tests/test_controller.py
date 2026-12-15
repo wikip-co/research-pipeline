@@ -118,3 +118,50 @@ class Review(unittest.TestCase):
             self.assertEqual(model.call_args.kwargs["schema"]["properties"]["bullets"]["maxItems"], 4)
         with patch("controller.local_json", return_value={"bullets": []}), self.assertRaisesRegex(c.Hold, "revision_declined"):
             c.revise(plan, packet, [])
+
+
+class Access(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = patch.dict(os.environ, dict(RESEARCH_WIKI_REPO=tmp.name, RESEARCH_WIKI_DOMAIN="Test",
+                         SOURCE_ARCHIVE_DIR=tmp.name, RESEARCH_ARTICLE_DIR=tmp.name))
+        env.start()
+        self.addCleanup(env.stop)
+        self.job = c.Job("draft", "https://example.org/paper")
+        self.article = dict(title="Example study", doi="10.1000/test", abstract="Results were mixed. " * 35)
+
+    def test_fallback_stores_only_abstract(self):
+        article = dict(self.article, body_markdown="do not include this")
+        with patch.object(self.job, "capture", side_effect=c.Hold("capture_failed")), \
+                patch.object(self.job, "verify_archive", return_value=("body", {"coverage":"abstract"})):
+            meta, _, verification = self.job.acquire(article)
+        self.assertEqual(verification["coverage"], "abstract")
+        record = json.loads(Path(meta).read_text())
+        raw = (self.root / record["archive_filename"]).read_bytes()
+        self.assertEqual(c.hashlib.sha256(raw).hexdigest(), record["sha256"])
+        self.assertEqual(json.loads(raw)["text"], article["abstract"].strip())
+
+    def test_wrong_identity_does_not_fall_back(self):
+        with patch.object(self.job, "capture", side_effect=c.Hold("identity_review")), \
+                self.assertRaisesRegex(c.Hold, "identity_review"):
+            self.job.acquire(self.article)
+        self.assertFalse(list(self.root.glob("*.abstract")))
+
+    def test_no_preview_as_abstract(self):
+        for abstract in ("", "short", "Purchase access " * 50):
+            with self.assertRaisesRegex(c.Hold,"partial_source"):
+                self.job.snapshot(dict(self.article, abstract=abstract), abstract=True)
+
+    def test_cached_doi_title_and_verified_bytes_required(self):
+        folder = self.root / "2026/12/capture"
+        folder.mkdir(parents=True)
+        meta = folder / "metadata.json"
+        meta.write_text(json.dumps(dict(self.article, archive_filename="paper.pdf")))
+        self.assertIsNone(self.job.cached(dict(self.article, title="Other title")))
+        with patch.object(self.job, "verify_archive", return_value=("body", {"coverage":"full"})) as verify, \
+                patch.object(self.job, "capture") as capture:
+            self.assertEqual(self.job.acquire(self.article)[0], str(meta))
+            verify.assert_called_once()
+            capture.assert_not_called()

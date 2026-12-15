@@ -42,6 +42,11 @@ class Evidence(unittest.TestCase):
             dict(candidate=0, findings=[dict(self.item, **changes)]), self.spans, [self.page], self.body
         )
 
+    def test_heading_marker_is_removed_from_subsection_only(self):
+        page, items = self.bind()
+        plan = findings.compose(self.packet, page, items, {"sentences": [dict(self.line, subsection="### Mortality")]})
+        self.assertEqual(plan["bullets"][0]["subsection"], "Mortality")
+
     def test_bind_only_exact_spans(self):
         for changes in [
             dict(passage=-1),
@@ -189,3 +194,9 @@ class Evidence(unittest.TestCase):
         for base, diff in [("a", "new"), ("b", "diff")]:
             self.assertNotEqual(review.manifest(self.packet, plan, base, diff), original)
         self.assertNotEqual(original, review.manifest(self.packet, dict(plan, bullets=[]), "a", "diff"))
+
+
+class PassageUnits(unittest.TestCase):
+    def test_units_do_not_split_statistical_results(self):
+        text = "Results showed a change of 3.28 U. L−1 in the first arm (P = 0.42)."
+        self.assertEqual(findings.passages(text)[0]["quote"], text)
