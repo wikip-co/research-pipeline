@@ -196,7 +196,57 @@ class Evidence(unittest.TestCase):
         self.assertNotEqual(original, review.manifest(self.packet, dict(plan, bullets=[]), "a", "diff"))
 
 
+    def test_repair_category_name_only(self):
+        page, records = self.bind()
+        packet = dict(self.packet, title="A trial")
+        for label in ("Mortality", "Cured disease", "Mortality [1]", "Healing Properties"):
+            replies = iter([dict(sentences=[dict(self.line, subsection="Healing Properties")]), dict(label=label)])
+
+            def run(replies=replies):
+                return findings.write(packet, page, records, lambda *a, **kw: next(replies),
+                                      lambda *a: None, "")["bullets"][0]
+
+            if label == "Mortality":
+                bullet = run()
+                self.assertEqual(bullet["subsection"], label)
+                self.assertEqual(bullet["text"], self.line["text"])
+            else:
+                with self.assertRaisesRegex(findings.Review, "subsection_review"):
+                    run()
+
+
 class PassageUnits(unittest.TestCase):
     def test_units_do_not_split_statistical_results(self):
         text = "Results showed a change of 3.28 U. L−1 in the first arm (P = 0.42)."
         self.assertEqual(findings.passages(text)[0]["quote"], text)
+
+
+class PassageTests(unittest.TestCase):
+    def test_comparison_is_contiguous_and_references_do_not_count(self):
+        result = "The rate was reduced (38.33% vs. 8.33% at follow-up) in Fig. 2."
+        body = result + " ## References 1. Another study reported a significant benefit in adults."
+        self.assertEqual([p["quote"] for p in findings.passages(body)], [result])
+
+    def test_second_scope_sample_requires_a_review_and_traces_of_study_population(self):
+        title = "Diet and health: a systematic review"
+        self.assertFalse(findings.review_sample(title, "No studies. References Participants received placebo."))
+        self.assertFalse(findings.review_sample("Opinion", "Healthy adults were given placebo."))
+        text = "introduction " * 700 + "Clinical trials in volunteers reported null effects. " * 180
+        sample = findings.review_sample(title, text)
+        self.assertIn("null effects", sample)
+        self.assertLess(len(sample), 3500)
+
+    def test_decimal_p_and_se_are_not_links(self):
+        quote = "The reported adjusted mean [SE] was 4.5 [2.7] mm (P < .05)."
+        packet = dict(body_markdown=quote)
+        b = dict(heading="## Healing Properties", subsection="Pain", source_quote=quote)
+        for text, valid in [("Mean 4.5 [2.7] mm (P < .05).", True), ("Mean 4.5 [2.7](url)", False),
+                            ("Mean 4.5 [2.1] mm.", False), ("Mean 4.5 [1] mm", False)]:
+            plan = dict(action="update_existing", target_path="x.md", target_entity="Test", tags=[],
+                        bullets=[dict(b, text=text)])
+            candidates = [dict(path="x.md", title="Test")]
+            if valid:
+                self.assertEqual(controller.evidence(plan, packet, candidates)[0]["quote"], quote)
+            else:
+                with self.assertRaisesRegex(controller.Hold, "markup_review"):
+                    controller.evidence(plan, packet, candidates)

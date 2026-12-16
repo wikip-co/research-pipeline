@@ -1,14 +1,15 @@
 """Measure already-running local services. Never starts, stops or reconfigures them."""
+
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from http.client import HTTPConnection
 import json
-from pathlib import Path
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from decisions import decision, FIT, SUPPORT
+from decisions import FIT, SUPPORT, decision
 
 TITLES = [
     "Randomized trial of probiotic supplementation for digestive symptoms in adults",
@@ -26,12 +27,24 @@ def work(name):
         try:
             conn.request("GET", "/v1/models")
             model = json.loads(conn.getresponse().read())["data"][0]["id"]
-            payload = dict(model=model, temperature=0, max_tokens=128,
-                           chat_template_kwargs={"enable_thinking": False},
-                           messages=[dict(role="user", content=(
-                               "Write a detailed 200 word editorial audit of the evidence. "
-                               "Discuss null findings and missing details. " + EVIDENCE))])
-            conn.request("POST", "/v1/chat/completions", json.dumps(payload), {"Content-Type": "application/json"})
+            payload = dict(
+                model=model,
+                temperature=0,
+                max_tokens=128,
+                chat_template_kwargs={"enable_thinking": False},
+                messages=[
+                    dict(
+                        role="user",
+                        content=(
+                            "Write a detailed 200 word editorial audit of the evidence. "
+                            "Discuss null findings and missing details. " + EVIDENCE
+                        ),
+                    )
+                ],
+            )
+            conn.request(
+                "POST", "/v1/chat/completions", json.dumps(payload), {"Content-Type": "application/json"}
+            )
             resp = conn.getresponse()
             if resp.status != 200:
                 raise RuntimeError(resp.status)
@@ -46,10 +59,11 @@ def work(name):
         port = {"clef": 8091, "nemotron": 8095}[name]
         checks = [(t, FIT) for t in TITLES] + [
             (f"Claim: Fiber reduced {item} in adults versus control.\nEvidence: {EVIDENCE}", SUPPORT)
-            for item in ("LDL", "HDL")]
+            for item in ("LDL", "HDL")
+        ]
         scores = [decision(t, q, port=port) for t, q in checks]
         details = dict(ms=[s["ms"] for s in scores], p=[s["p"] for s in scores])
-    return dict(seconds=round(time.monotonic()-start, 3), **details)
+    return dict(seconds=round(time.monotonic() - start, 3), **details)
 
 
 def main():
@@ -60,14 +74,19 @@ def main():
     if len(names) > 2 or len(set(names)) != len(names):
         parser.error("select one model or two distinct models")
     with ThreadPoolExecutor(max_workers=2) as pool:
-        for mode in ["warmup"] + (["serial", "overlap", "overlap", "serial", "serial", "overlap"]
-                                  if len(names) == 2 else ["serial"] * 3):
+        for mode in ["warmup"] + (
+            ["serial", "overlap", "overlap", "serial", "serial", "overlap"]
+            if len(names) == 2
+            else ["serial"] * 3
+        ):
             start = time.monotonic()
             if mode == "overlap":
-                rows = dict(zip(names, pool.map(work, names)))
+                rows = dict(zip(names, pool.map(work, names), strict=True))
             else:
                 rows = {name: work(name) for name in names}
-            print(json.dumps(dict(mode=mode, models=rows, wall=round(time.monotonic()-start, 3))), flush=True)
+            print(
+                json.dumps(dict(mode=mode, models=rows, wall=round(time.monotonic() - start, 3))), flush=True
+            )
 
 
 if __name__ == "__main__":

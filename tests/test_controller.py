@@ -22,6 +22,16 @@ class Review(unittest.TestCase):
             with self.assertRaisesRegex(c.Hold, code):
                 c.check_source(article)
 
+    def test_reviewed_retraction_stops_before_fetch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, dict(
+                RESEARCH_ARTICLE_DIR=tmp, RESEARCH_REVIEW_DIR=tmp, RESEARCH_INPUT_TITLE="",
+                RESEARCH_WIKI_REPO=".", RESEARCH_WIKI_DOMAIN="Natural Healing")):
+            c.save(Path(tmp) / "packet.json", {"title": "RETRACTED: a review", "doi": "10.1234/x"})
+            job = c.Job("publish", "https://example.org")
+            with patch.object(job, "call") as fetch, self.assertRaisesRegex(c.Hold, "retraction"):
+                job.collect()
+            fetch.assert_not_called()
+
     def test_evidence(self):
         body = "Introduction. The treatment effect did not reach significance. Results."
         packet = dict(body_markdown=body)
@@ -195,3 +205,22 @@ class Access(unittest.TestCase):
         with patch("controller.subprocess.run", return_value=c.subprocess.CompletedProcess([], 1, "", reply)):
             with self.assertRaisesRegex(c.Hold, "identity_review"):
                 self.job.call("scrape", "scraper")
+
+    def test_publication_has_no_automatic_second_chance(self):
+        self.job.mode = "publish"
+        with patch.dict(os.environ, RESEARCH_DRAFT_MODE="evidence"), \
+                patch.object(self.job, "call", return_value=self.article), \
+                patch.object(self.job, "fit", return_value=0.01), self.assertRaisesRegex(c.Hold, "scope_review"):
+            self.job.collect()
+
+    def test_failed_scope_recheck_still_holds(self):
+        self.job.scope_pending = True
+        article = dict(self.article, title="Systematic review", archive_metadata="test")
+        body = self.root / "body"
+        body.write_text("Clinical trials in volunteers showed mixed results.")
+        with patch.dict(os.environ, RESEARCH_DRAFT_MODE="evidence"), \
+                patch.object(self.job, "collect", return_value=(article, "test")), \
+                patch.object(self.job, "verify_archive", return_value=(body, {"coverage":"full"})), \
+                patch.object(self.job, "fit", return_value=0.3) as fit, self.assertRaisesRegex(c.Hold,"scope_review"):
+            self.job.run()
+        self.assertEqual(fit.call_args.args[0], "review_scope")

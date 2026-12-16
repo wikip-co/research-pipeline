@@ -84,7 +84,11 @@ def evidence(plan, packet, candidates):
             raise Hold("markup_review")
         text = re.sub(r"\[\s*[−–+-]?\d+(?:\.\d+)?\s*,\s*[−–+-]?\d+(?:\.\d+)?\s*\](?!\s*[\[(])",
                       "interval", b["text"])
-        if any(re.search(r"[\r\n\[\]{}]|<(?!\s*\d)|https?://|!\(|^#|^---", value)
+        # A quoted standard error is a measurement, not a citation or link.
+        if re.search(r"\b(?:SE|standard error)\b", quote, re.I):
+            text = re.sub(r"(?<=[\d%])\s+(\[\d+\.\d+%?\])(?!\s*[\[(])",
+                          lambda m, quote=quote: " SE" if m[1] in quote else m[0], text)
+        if any(re.search(r"[\r\n\[\]{}]|<(?!\s*\.?\d)|https?://|!\(|^#|^---", value)
                for value in [text, b["subsection"], *plan["tags"]]):
             raise Hold("markup_review")
         certainty = normalized(b.get("certainty_quote", ""))
@@ -181,7 +185,11 @@ def verify_findings(packet, plan, locations):
         "Fail certainty if a review-wide caveat is used to explain a subgroup without specific evidence. "
         "Reject duplicate endpoints and verify the exact outcome instrument. "
         "Verify every issue against the actual sentence. I2 and I² both indicate heterogeneity. "
-        "Check the separate certainty_quote for named GRADE levels."
+        "Check the separate certainty_quote for named GRADE levels. "
+        "An author-attributed qualitative direction explicitly stated in an abstract can be supported "
+        "without an effect size. Never infer significance, certainty, safety or the size of the effect. "
+        "Distinguish missing precision from contradictory evidence. Flag contradictions affecting the finding. "
+        "Require matching preparations, co-interventions, study arms and outcomes. Distinguish separate trials."
     )
     data = {"source": packet["title"], "overview": packet["body_markdown"][:5200],
             "target": plan["target_entity"], "claims": locations}
@@ -224,6 +232,7 @@ class Job:
         self.reviewed = Path(os.environ["RESEARCH_REVIEW_DIR"]) if os.getenv("RESEARCH_REVIEW_DIR") else None
         self.share = os.getenv("RESEARCH_APPROVED_PDF")
         self.started_publish = False
+        self.scope_pending = False
         self.trace = [dict(step="start", mode=mode, clef=self.clef,
                            draft_mode=os.getenv("RESEARCH_DRAFT_MODE","standard"))]
         if self.clef not in {"auto", "required", "off"} or self.receipt.exists():
@@ -299,6 +308,7 @@ class Job:
             raise Hold("withdrawal_review")
         if self.reviewed:
             prior = json.loads((self.reviewed / "packet.json").read_text())
+            check_source(prior)
             title, expected = prior["title"], prior["doi"]
         try:
             article = self.call("scrape", "scholar-scraper", "scrape", self.url, "--backends", "http,browse",
@@ -321,7 +331,9 @@ class Job:
             raise Hold("identity_review")
         score = self.fit("abstract", article["title"] + "\n" + article["abstract"]) if article.get("abstract") else None
         if score is not None and score < .5:
-            raise Hold("scope_review")
+            if not self.reviewed and (self.mode != "draft" or os.getenv("RESEARCH_DRAFT_MODE") != "evidence"):
+                raise Hold("scope_review")
+            self.scope_pending = True
         if self.reviewed:
             if prior["doi"] != doi or self.url != prior["url"]:
                 raise Hold("identity_review")
@@ -454,7 +466,16 @@ class Job:
             article["abstract"] = text
         if replay or not article.get("abstract"):
             score = self.fit("archive", article["title"] + "\n" + text[:3000])
-            if score is not None and score < .5:
+            self.scope_pending = score is not None and score < .5
+        if self.scope_pending:
+            sample = findings.review_sample(article["title"], text)
+            if not sample or (not self.reviewed and os.getenv("RESEARCH_DRAFT_MODE") != "evidence"):
+                raise Hold("scope_review")
+            score = self.fit("review_scope", sample,
+                             "Does the review summarize observed health outcomes in people or animals "
+                             "given the natural substance named in the title? Require intervention evidence. "
+                             "Exclude background, predictions, food processing and future research.")
+            if score is None or score < .8:
                 raise Hold("scope_review")
         if not Path(os.environ["RESEARCH_POLICY_FILE"]).is_file():
             raise Hold("policy_unavailable")
