@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>From Google Scholar alerts to a living research wiki · wikip.co</title>
+  <meta name="description" content="Follow one paper from a Scholar alert through local AI, editorial review and publication. Explore the open-source tools behind wikip.co.">
+  <meta name="theme-color" content="#123b37">
+  <meta property="og:title" content="How wikip.co turns research alerts into cited updates">
+  <meta property="og:image" content="https://wikip-co.github.io/research-pipeline/assets/01-discovery.png">
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="tour.js"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="https://wikip.co/"><img src="assets/logo.png" width="40" height="40" alt="">wikip.co</a>
+  <nav aria-label="Project"><a href="#setup">How it works</a><a href="https://github.com/wikip-co/research-pipeline">GitHub ↗</a></nav>
+</header>
+<main>
+  <h1>From Google Scholar alerts <br>to a <em>living research wiki</em></h1>
+  <p class="intro">Follow one paper from the inbox to a published finding. See how local AI proposes an edit, what an editor checks, and how readers can trace it back to the source.</p>
+  <section class="tour" aria-label="Interactive research walkthrough" aria-roledescription="carousel">
+    <div class="steps">
+      <h2>Follow the paper</h2>
+      <nav aria-label="Walkthrough steps">
+        <a href="#discovery" aria-current="step">Discovery</a>
+        <a href="#sources">Source map</a>
+        <a href="#evidence">Study type</a>
+        <a href="#checks">AI checks</a>
+        <a href="#review">Editor review</a>
+        <a href="#build">Site build</a>
+        <a href="#publication">Publication</a>
+      </nav>
+    </div>
+    <div class="viewer">
+      <div aria-live="polite" aria-atomic="true">
+        <figure id="discovery">
+          <a href="assets/01-discovery.png" target="_blank" rel="noopener"><img src="assets/01-discovery.png" alt="Reconstructed Scholar alert for a 2025 review of resveratrol in animal models of pulmonary fibrosis."></a>
+          <figcaption>This reconstructed alert uses a real paper. Its DOI lets the pipeline recognize the same paper when it turns up in another alert.</figcaption>
+        </figure>
+        <figure id="sources">
+          <a href="assets/intake.png" target="_blank" rel="noopener"><img src="assets/intake.png" alt="A Python controller checks the title, DOI, retraction status and saved source before drafting."></a>
+          <figcaption>Start with a queued alert, a URL or a saved paper. An identity mismatch or missing evidence puts the paper on hold. A usable abstract gets an explicit label.</figcaption>
+        </figure>
+        <figure id="evidence">
+          <a href="assets/02-evidence.png" target="_blank" rel="noopener"><img src="assets/02-evidence.png" alt="The classifier finds two phrases in the title, animal models and systematic review and meta-analysis."></a>
+          <figcaption>The study design tells us how the authors analyzed the evidence. The population tells us who was studied. This review concerns animals.</figcaption>
+        </figure>
+        <figure id="checks">
+          <a href="assets/checks.png" target="_blank" rel="noopener"><img src="assets/checks.png" alt="Saved quotes feed a local Qwen draft, Python validation, optional Clef scoring, a second Qwen pass and editor review."></a>
+          <figcaption>Each proposed finding carries its supporting passage. Automated checks can catch changes to numbers or study populations. An editor still needs to read the source.</figcaption>
+        </figure>
+        <figure id="review">
+          <a href="assets/03-review.png" target="_blank" rel="noopener"><img src="assets/03-review.png" alt="The reviewed edit keeps the words In animal models and notes differences across studies and possible publication bias."></a>
+          <figcaption>Look for the opening words “In animal models.” The editor also kept the review’s limitations in the same sentence. <a href="https://github.com/wikip-co/content/pull/54">See the merged changes ↗</a></figcaption>
+        </figure>
+        <figure id="build">
+          <a href="assets/delivery.png" target="_blank" rel="noopener"><img src="assets/delivery.png" alt="A GitHub pull request leads to an approved merge, a Hexo build and deployment to wikip.co using Cloudflare Pages."></a>
+          <figcaption>Once an editor merges the Markdown change, GitHub Actions passes that exact commit to the site build. Hexo renders the page and Cloudflare Pages serves it.</figcaption>
+        </figure>
+        <figure id="publication">
+          <a href="assets/04-publication.png" target="_blank" rel="noopener"><img src="assets/04-publication.png" alt="Published resveratrol finding and footnote 16, linking to the Frontiers in Pharmacology review."></a>
+          <figcaption>Try it yourself. Open the <a href="https://wikip.co/resveratrol/#Pulmonary-Fibrosis">published finding</a> and follow footnote 16 to the <a href="https://doi.org/10.3389/fphar.2025.1666698">original review</a>.</figcaption>
+        </figure>
+      </div>
+      <div class="controls" hidden>
+        <span id="count">1 / 7</span>
+        <a id="full" href="assets/01-discovery.png" target="_blank" rel="noopener">Full size ↗</a>
+        <button id="prev" type="button" aria-label="Previous step">←</button>
+        <button id="next" type="button">Next →</button>
+      </div>
+    </div>
+  </section>
+  <section id="setup">
+    <div><h2>How it works</h2><a href="https://github.com/wikip-co/research-pipeline#quick-start">Setup guide ↗</a></div>
+    <div>
+      <p>A Google Scholar alert tells me a paper exists. It doesn’t tell me what should change on a wiki page I wrote months ago. That’s why I built the research system behind <a href="https://wikip.co/">wikip.co</a>.</p>
+      <h3>Collect and verify</h3>
+      <p>On my Linux workstation, <a href="https://github.com/wikip-co/scholar-alerts">scholar-alerts</a> groups repeated mentions from Gmail in SQLite. The controller processes one paper at a time, checks its identity and saves a copy. I can replay a saved paper to compare drafts.</p>
+      <h3>Draft and review</h3>
+      <p>Qwen runs locally through llama.cpp. Python checks the draft against the selected passages. Optional Clef checks flag weak support, and a second Qwen pass reviews the claims. I compare the proposed edit with the paper before publishing. <a href="https://github.com/wikip-co/research-pipeline/blob/main/evals/evidence-phase.md">Explore the evidence checks ↗</a></p>
+      <h3>Publish with a citation</h3>
+      <p>On December 15, 2026, we published <a href="https://github.com/wikip-co/content/pull/54">12 reviewed studies across 10 pages</a>. Each page numbers its own footnotes. The <a href="https://github.com/wikip-co/wikip.co">site build</a> turns the approved Markdown into pages readers can check for themselves.</p>
+      <h3>How GPT-6.3 Astra helped</h3>
+      <p>I used GPT-6.3 Astra in Codex to help connect the tools behind wikip.co. Before, a Scholar alert left me to find the paper, check it and work out what to change by hand. Now I can review a proposed wiki edit alongside the source passages, check who was studied and follow the citation through to the published page. Local models draft the text. I decide what gets published.</p>
+      <p class="signature">Anthony C Russano</p>
+    </div>
+  </section>
+</main>
+<footer><a href="https://wikip.co/">Browse wikip.co ↗</a><a href="https://github.com/wikip-co/research-pipeline">Research pipeline on GitHub ↗</a></footer>
+</body>
+</html>
