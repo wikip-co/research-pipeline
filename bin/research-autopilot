@@ -49,6 +49,7 @@ Options:
   -h, --help             Show this help message
 
 Environment overrides (also configurable in ~/.config/research-pipeline.env):
+  RESEARCH_ASYNC_TRIAGE              Set to 1 with RESEARCH_TRIAGE_BACKEND=clef for windowed look-ahead
   RESEARCH_AUTOPILOT_MAX_PER_RUN     (default: 20)
   RESEARCH_AUTOPILOT_MAX_OPEN_PRS    (default: 20)
   RESEARCH_AUTOPILOT_EFFORT          (default: high)
@@ -330,7 +331,12 @@ TOTAL_FETCHED="$(printf '%s' "$CANDIDATES_JSON" | jq '.result.articles | length'
 echo "Fetched $TOTAL_FETCHED unprocessed 'selected' candidates from scholar-alerts (open PRs: $OPEN_PRS_START / $MAX_OPEN_PRS)."
 
 # Own only services started by this phase. Never displace an existing model.
-if [[ "${RESEARCH_TRIAGE_BACKEND:-off}" != off && "$TOTAL_FETCHED" != 0 ]]; then
+ASYNC_TRIAGE=0
+if [[ "${RESEARCH_ASYNC_TRIAGE:-0}" == 1 && "${RESEARCH_TRIAGE_BACKEND:-off}" == clef &&
+      "$PRINT_PLAN_ONLY" == 0 && "$TOTAL_FETCHED" != 0 ]]; then
+  ASYNC_TRIAGE=1
+  [[ "${RESEARCH_TRIAGE_LIMIT:-24}" =~ ^([1-9][0-9]?|100)$ ]] || { echo "Invalid triage limit" >&2; exit 2; }
+elif [[ "${RESEARCH_TRIAGE_BACKEND:-off}" != off && "$TOTAL_FETCHED" != 0 ]]; then
   triage_owns_service=0
   triage="$(dirname "$(readlink -f "$0")")/../lib/triage.py"
   if [[ "${RESEARCH_TRIAGE_BACKEND}" == nemotron && "${RESEARCH_TRIAGE_START:-0}" == 1 &&
@@ -427,6 +433,14 @@ if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
     echo ""
   } >> "$DIGEST_FILE"
 fi
+
+stream_candidates() {
+  if [[ "$ASYNC_TRIAGE" == 1 ]]; then
+    python3 "$(dirname "$(readlink -f "$0")")/../lib/triage.py" "$RUN_LOG_DIR/triage.json" --stream <<< "$CANDIDATES_JSON"
+  else
+    printf '%s' "$CANDIDATES_JSON" | jq -c '.result.articles[]'
+  fi
+}
 
 while IFS= read -r row; do
   if [[ "$PUBLISHED_COUNT" -ge "$MAX_PER_RUN" ]]; then
@@ -566,7 +580,13 @@ while IFS= read -r row; do
     BATCH_STATUS=1
     echo "- **Failed:** $TITLE (see $ARTICLE_LOG)" >> "$DIGEST_FILE"
   fi
-done < <(printf '%s' "$CANDIDATES_JSON" | jq -c '.result.articles[]')
+done < <(stream_candidates)
+# An early stop can close the pipe. A failure before reaching the budget needs attention.
+producer_pid=$!
+if ! wait "$producer_pid" && [[ "$PUBLISHED_COUNT" -lt "$MAX_PER_RUN" && "$ATTEMPTED_COUNT" -lt "$MAX_ATTEMPTS" ]]; then
+  echo "Candidate stream interrupted" >&2
+  BATCH_STATUS=1
+fi
 
 if [[ "$PRINT_PLAN_ONLY" -eq 1 ]]; then
   echo ""

@@ -256,7 +256,7 @@ def generate(packet, candidates, complete, record, *, budget, policy):
         "Include primary, mortality or major null outcomes for that intervention even if unfavorable. "
         "If overall results are mixed, use one favorable and one null or adverse outcome where available. "
         "Do not repeat a pooled endpoint from both abstract and results. Omit mechanisms, "
-        "methods and redundant caveats. Prefer one primary outcome over listing biomarkers. Exclude internally contradictory secondary findings. Never omit a contradictory primary outcome, return no findings instead. Use the short drug name without dose, and population without sample counts. Each passage ID must identify the exact result sentence. For limitation "
+        "methods and redundant caveats. Prefer one primary outcome over listing biomarkers. Exclude internally contradictory secondary findings. Never omit a contradictory primary outcome, return no findings instead. Use the short drug name without dose, and retain all active ingredients and small samples. Each passage ID must identify the exact result sentence. For limitation "
         "choose the ID of a directly applicable GRADE, bias or heterogeneity sentence, else -1. Use empty strings for "
         "unknown time and comparator. Keep formulation, population and species explicit. Do not invent values.",
         dict(
@@ -311,15 +311,15 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
         "Healing Properties for biomarkers, Side Effects or Adverse Reactions only for actual harms or tolerability. "
         "A null efficacy result is not an adverse event. Preserve null findings, uncertainty and limitations. "
         "Keep review-wide limitations at review level. Do not attach them to subgroups. "
-        "No doses, sample counts, advice, claims of equivalence, safety conclusions, markup or citations. "
+        "No doses, advice, claims of equivalence, safety conclusions, markup or citations. "
         "Use a specific subsection. Do not copy examples from the style guide. "
     )
     if packet.get("coverage") == "abstract":
         instructions += "Attribute findings to the authors in the abstract. "
     if correction:
         instructions += (
-            "Give a qualitative account of what the authors reported. Omit ALL numerical data, "
-            "statistics and time points. No effect estimates, intervals, p-values or sample sizes. "
+            "Give a qualitative account of what the authors reported. Omit quantitative estimates, "
+            "statistics and time points. No effect estimates, intervals or p-values. Keep explicit small sample sizes. "
             "Use words for direction and limitations. Avoid claims of benefit from null results. "
             "Keep the exact endpoint acronym. Do not infer a comparator or explain subgroup variation."
         )
@@ -332,11 +332,16 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
         " Use a 2-6 word subsection naming the condition or measured outcome. "
         "Never repeat a section label as the subsection. Never refer to the wiki or page. "
         "Describe qualitative findings as authors' reports when estimates are absent. "
+        "Name each ingredient of combination treatments. Keep the overall result before any subgroup effect. "
+        "Keep small sample sizes (under 30) when present in the exact quote. Identify cells, species, animal "
+        "models and humans explicitly where stated. Use a separate outcome-specific label per distinct endpoint. "
+        "State each limitation once. Do not attribute a combination effect to one ingredient. "
         "If the primary quote has no age, omit numeric ages. Keep trial groups and combinations distinct."
     )
     response = complete(
         instructions,
         dict(
+            population_scope=packet["subject_scope"],
             substance=candidate["title"],
             study=packet["title"],
             records=[{k: v for k, v in r.items() if k != "statistics"} for r in records],
@@ -348,8 +353,11 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
     record("revised_prose" if correction else "prose", response)
     plan = compose(packet, candidate, records, response)
     parents = {name[3:].casefold() for name in HEADINGS}
-    for bullet in plan["bullets"]:
-        if " ".join(bullet["subsection"].split()).casefold() in parents:
+    used = {}
+    for bullet, record_data in zip(plan["bullets"], records, strict=True):
+        outcome = record_data["outcome"].casefold()
+        current = " ".join(bullet["subsection"].split()).casefold()
+        if current in parents or used.get(current, outcome) != outcome:
             # Correct only the label. Do not regenerate or discard a claim.
             label = complete(
                 "Name the medical condition or measured outcome in two to six words. No headings, "
@@ -362,5 +370,9 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
                     or not set(re.findall("[a-z]+", value.lower())) <=
                     set(re.findall("[a-z]+", bullet["text"].lower()))):
                 raise Review("subsection_review")
-            bullet["subsection"] = value.strip()
+            current = " ".join(value.split()).casefold()
+            if current in used:
+                raise Review("subsection_review")
+            bullet["subsection"] = " ".join(value.split())
+        used[current] = outcome
     return plan

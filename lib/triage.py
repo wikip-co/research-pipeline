@@ -1,5 +1,6 @@
 """Soft title triage. Preserve every input row and never operate on queue state."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from http.client import HTTPException
 import json
@@ -50,9 +51,41 @@ def prioritize(rows, backend, fallback="off", limit=24):
     return rows, attempts
 
 
+def stream(rows, log, *, limit=24, window=4):
+    """One independent look-ahead window. Never reorder across windows or drop an alert."""
+    if not 1 <= limit <= 100 or not 1 <= window <= 16:
+        raise ValueError("Invalid triage window")
+    stop = min(len(rows), limit)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        def submit(offset):
+            batch = rows[offset:min(stop, offset+window)]
+            return pool.submit(prioritize, batch, "clef", limit=window)
+
+        pending = submit(0) if stop else None
+        for offset in range(0, stop, window):
+            ranked, attempts = pending.result()
+            log.extend(attempts)
+            if offset+window < stop:
+                pending = submit(offset+window)
+            yield from ranked
+    yield from rows[stop:]
+
+
 if __name__ == "__main__":
     data = json.load(sys.stdin)
     result = data["result"]
+    if "--stream" in sys.argv:
+        log = []
+        try:
+            for row in stream(result["articles"], log, limit=int(os.getenv("RESEARCH_TRIAGE_LIMIT", "24"))):
+                print(json.dumps(row), flush=True)
+        except BrokenPipeError:
+            # The consumer reached its article or open-PR limit.
+            sys.stdout = None
+        finally:
+            with Path(sys.argv[1]).open("x") as out:
+                json.dump(log, out)
+        sys.exit(0)
     rows, log = prioritize(
         result["articles"],
         os.getenv("RESEARCH_TRIAGE_BACKEND", "off"),
