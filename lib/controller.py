@@ -178,6 +178,8 @@ def verify_findings(packet, plan, locations):
         " plus 'issue' (brief description or empty). Mark a key true if supported or inapplicable. "
         "Fail uncertain statements, ungrounded comparisons, subgroup vs interaction confusion, mismatched "
         "confidence intervals, inconsistent p-values, inferred equivalence, advice and safety overclaims. "
+        "Fail certainty if a review-wide caveat is used to explain a subgroup without specific evidence. "
+        "Reject duplicate endpoints and verify the exact outcome instrument. "
         "Verify every issue against the actual sentence. I2 and I² both indicate heterogeneity. "
         "Check the separate certainty_quote for named GRADE levels."
     )
@@ -241,8 +243,16 @@ class Job:
         save(self.root / (name + ".json"), result)
         if proc.returncode or result.get("ok") is not True:
             code = result.get("code")
+            if name == "registry":
+                raise Hold("identity_review" if code == "identity_mismatch" else "abstract_unavailable")
+            if name == "scrape" and code == "unexpected_error" and re.match(
+                    r"HTTP Error (403|404|410):", result.get("error", "")):
+                raise Hold("retrieval_review")
             if name == "scrape" and code in {"fetch_error", "extraction_error"}:
                 issues = {i for attempt in result.get("details", {}).get("attempts", []) for i in attempt.get("issues", [])}
+                issues.update(result.get("details", {}).get("issues", []))
+                if issues & {"doi_title_mismatch", "doi_url_mismatch"}:
+                    raise Hold("identity_review")
                 if issues & {"captcha_page", "robot_page", "challenge_page"}:
                     raise Hold("source_challenge")
                 raise Hold("retrieval_review")
@@ -287,8 +297,18 @@ class Job:
             raise Hold("invalid_url")
         if title and re.match(r"^\s*\[?(?:retracted|withdrawn|retraction)\b", title, re.I):
             raise Hold("withdrawal_review")
-        article = self.call("scrape", "scholar-scraper", "scrape", self.url, "--backends", "http,browse",
-                            "--oa-pdf-fallback", "--timeout", "35")
+        if self.reviewed:
+            prior = json.loads((self.reviewed / "packet.json").read_text())
+            title, expected = prior["title"], prior["doi"]
+        try:
+            article = self.call("scrape", "scholar-scraper", "scrape", self.url, "--backends", "http,browse",
+                                "--oa-pdf-fallback", "--timeout", "35")
+        except Hold as exc:
+            if str(exc) not in {"source_challenge", "retrieval_review"} or not (expected and title):
+                raise
+            self.trace.append(dict(step="registry_fallback", reason=str(exc)))
+            article = self.call("registry", "scholar-scraper", "registry-abstract",
+                                "--doi=" + expected, "--title=" + title, "--url=" + self.url)
         article["url"] = self.url
         check_source(article)
         if set(article.get("retrieval_issues", [])) & {
@@ -303,7 +323,6 @@ class Job:
         if score is not None and score < .5:
             raise Hold("scope_review")
         if self.reviewed:
-            prior = json.loads((self.reviewed / "packet.json").read_text())
             if prior["doi"] != doi or self.url != prior["url"]:
                 raise Hold("identity_review")
             article["coverage"] = prior.get("coverage")
@@ -365,6 +384,9 @@ class Job:
                     raise
                 self.trace.append(dict(step="cache_miss", reason=str(exc)))
         try:
+            if article.get("retrieval_backend") == "crossref":
+                # Do not navigate to a challenged page again. Try the matching repository copy.
+                raise Hold("capture_failed")
             meta = self.capture(article)
             return meta, *self.verify_archive(article, meta)
         except Hold as exc:

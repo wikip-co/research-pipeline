@@ -165,3 +165,33 @@ class Access(unittest.TestCase):
             self.assertEqual(self.job.acquire(self.article)[0], str(meta))
             verify.assert_called_once()
             capture.assert_not_called()
+
+    def test_lookup_only_after_access_failure_with_identity(self):
+        self.job.clef = "off"
+        os.environ.update(RESEARCH_INPUT_TITLE=self.article["title"], RESEARCH_INPUT_DOI=self.article["doi"])
+        with patch.object(self.job, "call", side_effect=[c.Hold("source_challenge"), self.article]) as tool:
+            self.assertEqual(self.job.collect()[0]["doi"], self.article["doi"])
+            self.assertEqual(tool.call_args.args[0], "registry")
+        with patch.object(self.job, "call", side_effect=c.Hold("identity_review")) as tool:
+            with self.assertRaisesRegex(c.Hold, "identity_review"):
+                self.job.collect()
+            tool.assert_called_once()
+        os.environ.pop("RESEARCH_INPUT_TITLE")
+        with patch.object(self.job, "call", side_effect=c.Hold("source_challenge")) as tool:
+            with self.assertRaisesRegex(c.Hold, "source_challenge"):
+                self.job.collect()
+            tool.assert_called_once()
+
+    def test_registry_capture_skips_challenged_page(self):
+        with patch.object(self.job, "capture") as fetch, patch.object(
+                self.job, "verify_archive", return_value=("body", {"coverage": "abstract"})):
+            self.job.acquire(dict(self.article, retrieval_backend="crossref"))
+            fetch.assert_not_called()
+        self.assertTrue((self.root / "source.abstract").exists())
+
+    def test_identity_conflict_precedes_recovery(self):
+        reply = json.dumps(dict(code="extraction_error", ok=False,
+                                details=dict(issues=["doi_url_mismatch", "challenge_page"])))
+        with patch("controller.subprocess.run", return_value=c.subprocess.CompletedProcess([], 1, "", reply)):
+            with self.assertRaisesRegex(c.Hold, "identity_review"):
+                self.job.call("scrape", "scraper")
