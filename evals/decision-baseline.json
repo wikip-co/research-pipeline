@@ -1,0 +1,91 @@
+[
+  {
+    "backend": "nemotron",
+    "threshold": 0.024253,
+    "fit_n": 15,
+    "development": {
+      "n": 13,
+      "median_ms": 364,
+      "errors_at_half": [
+        "51"
+      ],
+      "errors": [
+        "51"
+      ]
+    },
+    "merged": {
+      "n": 3,
+      "median_ms": 318,
+      "errors_at_half": [
+        "42"
+      ],
+      "errors": []
+    },
+    "recovered": {
+      "n": 1,
+      "median_ms": 371,
+      "errors_at_half": [
+        "51"
+      ],
+      "errors": []
+    },
+    "validation": {
+      "n": 22,
+      "median_ms": 360.5,
+      "errors_at_half": [],
+      "errors": []
+    },
+    "support": {
+      "n": 14,
+      "median_ms": 700.5,
+      "errors_at_half": [],
+      "errors": []
+    }
+  },
+  {
+    "backend": "clef",
+    "threshold": 0.1513,
+    "fit_n": 15,
+    "development": {
+      "n": 13,
+      "median_ms": 458,
+      "errors_at_half": [
+        "51"
+      ],
+      "errors": [
+        "51"
+      ]
+    },
+    "merged": {
+      "n": 3,
+      "median_ms": 440,
+      "errors_at_half": [
+        "42",
+        "25"
+      ],
+      "errors": []
+    },
+    "recovered": {
+      "n": 1,
+      "median_ms": 450,
+      "errors_at_half": [
+        "51"
+      ],
+      "errors": []
+    },
+    "validation": {
+      "n": 22,
+      "median_ms": 439.0,
+      "errors_at_half": [
+        "923"
+      ],
+      "errors": []
+    },
+    "support": {
+      "n": 14,
+      "median_ms": 1067.0,
+      "errors_at_half": [],
+      "errors": []
+    }
+  }
+]

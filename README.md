@@ -73,7 +73,7 @@ Important fork notes:
 - Add `export OPENCODE_BROWSER_AUTO_UPDATE=off` (or `notify`) to your shell profile before running `browse restart`, because `browse` treats `~/.local/bin/browse` as a standalone binary install with automatic upstream updates.
 - Load and pair the browse extension in your browser, then verify with `browse status` and `scholar-scraper backends`.
 
-### 3. Set up `freehand-local` (minimalist local agent harness)
+### 3. Optional interactive FreeHand setup
 
 ```bash
 ./scripts/setup-freehand.sh
@@ -81,7 +81,7 @@ Important fork notes:
 
 This installs [`microsoft/FreeHand`](https://github.com/microsoft/FreeHand) (`freehand-ai`) into an isolated virtualenv at `~/Tools/freehand/venv`, configures `~/Tools/freehand/home/config.json` against `http://127.0.0.1:8080/v1`, installs `~/.local/bin/freehand-local`, and links `research-skills` into `~/Tools/freehand/home/skills/`.
 
-> **Warning:** `freehand-local` has **no sandbox** and runs shell commands without approval prompts. Always test changes in default dry-run mode before passing `--local-only` or `--publish`.
+> **Warning:** `freehand-local` has **no sandbox** and runs shell commands without approval prompts. Keep this interactive. The batch controller uses direct local model requests with no agent shell.
 
 ### 4. Set up local inference (`llama.cpp` + systemd)
 
@@ -101,8 +101,8 @@ research-test "https://www.frontiersin.org/journals/cell-and-developmental-biolo
 # Dry-run on the next unprocessed 'selected' article from scholar-alerts
 research-test --backlog
 
-# Compare reasoning effort levels (Qwen4 supports low, high, xhigh)
-research-test --effort low "https://example.org/paper"
+# Replay a previously captured source with local models, without GitHub access
+research-test --replay /path/to/packet.json
 
 # Commit to an isolated local branch without pushing or opening a PR
 research-test --local-only "https://example.org/paper"
@@ -110,12 +110,31 @@ research-test --local-only "https://example.org/paper"
 # Open a GitHub draft PR after validating cleanly
 research-test --publish "https://example.org/paper"
 
-# Inspect resolved environment + generated prompt without invoking freehand-local
+# Inspect the workflow without displaying environment values
 research-test --print-prompt "https://example.org/paper"
-
-# Inspect every model turn and KV-cache reuse after a run
-freehand-local trace
 ```
+
+## How the controller works
+
+See the [evidence-first workflow](evals/evidence-phase.md) for reviewed drafts, public PDF copies, optional title triage and evaluation commands.
+
+The controller runs the CLIs directly. It hashes the reviewed diff and the publisher verifies that hash before making a commit. It sends article content to Qwen on loopback port 8080 with no shell tools. Install Poppler for PDF extraction. Run the matching editable versions of the tools. The old effort flag is accepted for launcher compatibility and has no effect. Output is JSON. The path in `artifacts` points to a private directory. A successful command can return an intentional skip. Inspect `result.action` and `result.disposition`.
+
+1. Check withdrawal flags, Crossref publication relations and preprint identifiers. Review preprints separately. A registry link is a lead for a fresh capture. The runner never silently substitutes another paper.
+2. Verify archive checksum, article identity and content. A usable abstract can support a labeled draft after full-text attempts fail. Review new pages and any identity conflicts separately. Coverage is a text heuristic. Verify figures and tables manually.
+3. Match the current domain, classify study design and scope, and draft on an existing page. The validator checks numeric support, quotation presence and animal scope. A bullet validation failure permits one local correction and full revalidation.
+4. Locate each quote by zero-based Unicode offsets in the whitespace-normalized packet body. Store the hash, context, and separate GRADE evidence in `evidence.json`. The Qwen review is a separate request to the same model. A failed or incomplete check holds the article. See `trace.json`, `audit.json` and `support.json`. Preserve the packet and archive together for replay. Set `RESEARCH_REPLAY_PLAN=/path/to/plan.json` with `--replay` to re-evaluate a cached plan without regenerating it.
+5. Publish mode requires clean main, fetches and fast-forwards from origin, and checks for base changes before writing. Open PRs on that page block another draft. Retry after the first one resolves so footnotes are recomputed. Use only draft PRs and review every diff manually.
+
+### Optional Clef-2
+
+`RESEARCH_CLEF_MODE=auto` uses the local service when available. Use `off` to omit it, or `required` to stop on a failed initial decision. The batch launcher can start the installed services on demand with `RESEARCH_CLEF_START=1`. It checks for Inkling and MedGemma conflicts. Use `--no-start-llm` to prevent startup. Nothing enables services at boot. Calls run sequentially. Required mode holds on an unavailable support check. Auto mode records the outage and continues to the separate audit.
+
+The diagnostic evaluation scores titles separately. In the controller, abstract or archive scores and claim support below 0.5 send the item for review. Probabilities are uncalibrated. The small recorded evaluations in [evals](evals/) exercise this workstation's archived batch and synthetic counterexamples. No decision alone authorizes publication.
+
+### Queue and recovery
+
+The batch writes holds to `logs/decisions.tsv` in publish mode. Columns are Unix time, article key, paper key, disposition, and retry time. Retractions have no expiry. Other editorial holds last 14 days and open-page or base-change deferrals last one day. `--retry-failed` bypasses temporary holds only. Known tool failures use `failed-keys.tsv`. An ambiguous publish stops the batch. Check GitHub and the article receipt before marking any alert or retrying. Dry runs can sync Gmail and create local archives. Use `--no-sync` or offline replay to avoid Gmail writes to the local DB.
 
 ## Production & Autopilot Batching (`research-autopilot`)
 
@@ -125,7 +144,8 @@ For human-in-the-loop publishing against the `scholar-alerts` backlog, `research
 - **Open-PR backpressure (`MAX_OPEN_PRS=20`):** Checks open PRs on `wikip-co/content` via `gh` before starting and before every article, stopping early if your review queue is already full.
 - **Per-run cap (`MAX_PER_RUN=20`):** Stops once 20 draft PRs are opened (or 2× attempts are exhausted).
 - **Fast-path deduplication & host filtering:** Checks `markdown-wiki-tools check-ref` before waking the LLM (marking confirmed duplicates processed automatically) and skips challenge-gated hosts (`sciencedirect.com` by default; override via `--skip-hosts` or `--no-skip-hosts`).
-- **Failure cooldown (`14d`):** Records failed/no-PR `article_key`s in `$WORKSPACE_ROOT/logs/failed-keys.tsv` so a broken URL doesn't clog the top of the queue on every run (`--retry-failed` bypasses cooldown).
+- **Publication checks** require the matching publisher with RESEARCH_PUBLISH_RECEIPT support. The runner verifies the article URL and any supplied DOI, GitHub repository, draft status, commit and changed file. An unknown outcome stops the batch for reconciliation. Check the open PRs before retrying. Existing cooldown entries still apply. See the queue and recovery section.
+- **Private evidence** lives under the per-batch logs directory. Each article has a receipt path and a directory for verified source text, decisions, plans and traces. Treat these as private and apply a retention policy.
 - **Single-instance lock & LLM auto-start:** Uses `flock` to prevent overlapping runs and starts `research-llm.service` automatically if `127.0.0.1:8080/health` is down.
 - **Morning digest:** Writes a Markdown summary of opened draft PRs, skipped duplicates, and failures to `~/Projects/wikip-research-project/logs/autopilot-YYYY-MM-DD.md` (with full per-article logs in `logs/runs/YYYY-MM-DD/`).
 

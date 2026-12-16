@@ -25,14 +25,14 @@ usage() {
 Usage: $(basename "$0") [OPTIONS]
 
 Run a bounded, sequential autonomous research batch against the scholar-alerts
-backlog using local inference (freehand-local) with open-PR backpressure and
+backlog using local inference (Qwen and optional Clef) with open-PR backpressure and
 a Markdown digest.
 
 Options:
   --max-per-run N        Max draft PRs (or dry-run drafts) per run (default: 20)
   --max-open-prs N       Stop if open PRs on the target GitHub repo >= N (default: 20)
   --max-attempts N       Max LLM article attempts per run (default: max-per-run * 2)
-  --effort LEVEL         Freehand reasoning effort: low|high|xhigh (default: high)
+  --effort LEVEL         Compatibility option. The controller uses fixed settings
   --skip-hosts CSV       Comma-separated host suffixes to skip (default: sciencedirect.com)
   --no-skip-hosts        Do not skip any source hosts
   --no-sync              Skip 'scholar-alerts sync' before selecting backlog articles
@@ -49,6 +49,7 @@ Options:
   -h, --help             Show this help message
 
 Environment overrides (also configurable in ~/.config/research-pipeline.env):
+  RESEARCH_ASYNC_TRIAGE              Set to 1 with RESEARCH_TRIAGE_BACKEND=clef for windowed look-ahead
   RESEARCH_AUTOPILOT_MAX_PER_RUN     (default: 20)
   RESEARCH_AUTOPILOT_MAX_OPEN_PRS    (default: 20)
   RESEARCH_AUTOPILOT_EFFORT          (default: high)
@@ -107,6 +108,9 @@ LOG_DIR="${RESEARCH_AUTOPILOT_LOG_DIR:-$WORKSPACE_ROOT/logs}"
 LLM_HEALTH_URL="${LOCAL_LLM_HEALTH_URL:-http://127.0.0.1:8080/health}"
 LLM_SERVICE="${LOCAL_LLM_SERVICE:-research-llm.service}"
 
+for number in "$MAX_PER_RUN" "$MAX_ATTEMPTS" "$MAX_OPEN_PRS" "$RETRY_FAILED_DAYS" "$SYNC_DAYS_BACK"; do
+  [[ -z "$number" || "$number" =~ ^(0|[1-9][0-9]{0,5})$ ]] || { echo "Expected nonnegative integer limits" >&2; exit 2; }
+done
 if [[ -z "$MAX_ATTEMPTS" ]]; then
   if [[ "$MODE" == "publish" ]]; then
     MAX_ATTEMPTS=$((MAX_PER_RUN * 2))
@@ -131,11 +135,40 @@ fi
 
 RUN_DATE="$(date +%Y-%m-%d)"
 RUN_STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-RUN_LOG_DIR="$LOG_DIR/runs/$RUN_DATE"
-mkdir -p "$RUN_LOG_DIR"
+umask 077
+mkdir -p "$LOG_DIR/runs/$RUN_DATE"
+RUN_LOG_DIR="$(mktemp -d "$LOG_DIR/runs/$RUN_DATE/batch.XXXXXXXX")"
 DIGEST_FILE="$LOG_DIR/autopilot-$RUN_DATE.md"
 FAILED_STATE_FILE="$LOG_DIR/failed-keys.tsv"
-touch "$FAILED_STATE_FILE"
+DECISIONS="$LOG_DIR/decisions.tsv"
+touch "$FAILED_STATE_FILE" "$DECISIONS"
+
+is_held() {
+  awk -F '\t' -v a="$1" -v p="$2" -v now="$(date +%s)" -v retry="$RETRY_FAILED" '
+    ($2 == a || (p != "" && $3 == p)) &&
+    ($4 == "retraction" || ($5 > now && !retry)) { held=1; exit }
+    END { exit !held }
+  ' "$DECISIONS"
+}
+
+record_skip() {
+  local reason now days=14
+  reason="$(jq -r '.disposition // "editorial_review" | select(test("^[a-z_]+$"))' "$RECEIPT")"
+  now="$(date +%s)"
+  case "$reason" in
+    tool_error|tool_output_error|verification_unavailable|verification_incomplete|policy_unavailable|clef_unavailable)
+      FAILED_COUNT=$((FAILED_COUNT + 1))
+      BATCH_STATUS=1
+      printf '%s\t%s\t%s\t%s\n' "$now" "$AKEY" "$PKEY" "$reason" >> "$FAILED_STATE_FILE"
+      echo "- **Pre-publication failure** ($reason) — $TITLE (see $ARTICLE_DIR)" >> "$DIGEST_FILE"
+      return ;;
+    deferred|base_changed) days=1 ;;
+    retraction) days=0 ;;
+  esac
+  SKIP_COUNT=$((SKIP_COUNT + 1))
+  printf '%s\t%s\t%s\t%s\t%s\n' "$now" "$AKEY" "$PKEY" "$reason" "$((now+days*86400))" >> "$DECISIONS"
+  echo "- **Skipped** ($reason) — $TITLE (see $ARTICLE_DIR)" >> "$DIGEST_FILE"
+}
 
 resolve_gh_repo() {
   if [[ -n "${RESEARCH_WIKI_GH_REPO:-}" ]]; then
@@ -157,7 +190,7 @@ count_open_prs() {
     echo "gh CLI not found; cannot check open PR cap" >&2
     return 1
   fi
-  gh pr list --repo "$gh_repo" --state open --limit 200 --json number | jq 'length'
+  gh pr list --repo "$gh_repo" --state open --limit "$MAX_OPEN_PRS" --json number | jq -er 'arrays | length'
 }
 
 ensure_local_llm() {
@@ -213,26 +246,16 @@ is_in_failure_cooldown() {
   ' "$FAILED_STATE_FILE"
 }
 
-record_failure() {
-  local akey="$1"
-  local pkey="$2"
-  local reason="$3"
-  printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$akey" "$pkey" "$reason" >> "$FAILED_STATE_FILE"
-}
-
-clean_tmp_artifacts() {
-  rm -f /tmp/packet.json /tmp/plan.json /tmp/draft-out.json /tmp/scrape.json \
-        /tmp/study-type.json /tmp/archive.json /tmp/candidates.json /tmp/article.md
-}
-
 GH_REPO="$(resolve_gh_repo || true)"
 OPEN_PRS_START="n/a"
-if [[ "$MODE" == "publish" && "$MAX_OPEN_PRS" -gt 0 ]]; then
+if [[ "$MODE" == "publish" ]]; then
   if [[ -z "$GH_REPO" ]]; then
     echo "Could not resolve GitHub owner/repo from $RESEARCH_WIKI_REPO (set RESEARCH_WIKI_GH_REPO)." >&2
     exit 1
   fi
-  OPEN_PRS_START="$(count_open_prs "$GH_REPO")"
+  if [[ "$MAX_OPEN_PRS" -gt 0 ]]; then
+    OPEN_PRS_START="$(count_open_prs "$GH_REPO")"
+  fi
 fi
 
 append_digest_header() {
@@ -260,6 +283,11 @@ if [[ "$MODE" == "publish" && "$MAX_OPEN_PRS" -gt 0 && "$OPEN_PRS_START" -ge "$M
   exit 0
 fi
 
+# A local citation must exist on the published base before a duplicate can be marked.
+if [[ "$MODE" == publish && "$PRINT_PLAN_ONLY" == 0 ]]; then
+  python3 "$(dirname "$(readlink -f "$0")")/../lib/controller.py" refresh "$RESEARCH_WIKI_REPO" >/dev/null
+fi
+
 # 2. Optional Gmail Scholar alerts sync
 SYNC_NOTE="skipped (--no-sync)"
 if [[ "$DO_SYNC" -eq 1 ]]; then
@@ -268,7 +296,8 @@ if [[ "$DO_SYNC" -eq 1 ]]; then
     fetched="$(printf '%s' "$sync_out" | jq -r '.result.messages_fetched // 0' 2>/dev/null || echo "?")"
     SYNC_NOTE="ok (messages fetched: $fetched, new articles inserted: $inserted)"
   else
-    SYNC_NOTE="failed (continuing with existing backlog)"
+    sync_code="$(jq -er '.code | strings | select(test("^[a-z_]{1,48}$"))' <<< "$sync_out" 2>/dev/null || echo unknown)"
+    SYNC_NOTE="failed ($sync_code, continuing with existing backlog)"
     echo "Warning: scholar-alerts sync failed; continuing with existing backlog." >&2
   fi
 fi
@@ -283,6 +312,9 @@ if [[ "$FETCH_LIMIT" -lt 100 ]]; then
   FETCH_LIMIT=100
 fi
 
+# A growing hold ledger should not starve all candidates beyond the first page.
+EXTRA="$(awk -v now="$(date +%s)" '$4 == "retraction" || $5 > now {seen[$2]=1} END {print length(seen)}' "$DECISIONS")"
+FETCH_LIMIT=$((FETCH_LIMIT + EXTRA))
 QUERY_CMD=(scholar-alerts articles --status selected --unprocessed --limit "$FETCH_LIMIT")
 if [[ "$OPEN_ACCESS_ONLY" -eq 1 ]]; then
   QUERY_CMD+=(--open-access)
@@ -298,9 +330,64 @@ CANDIDATES_JSON="$("${QUERY_CMD[@]}")"
 TOTAL_FETCHED="$(printf '%s' "$CANDIDATES_JSON" | jq '.result.articles | length')"
 echo "Fetched $TOTAL_FETCHED unprocessed 'selected' candidates from scholar-alerts (open PRs: $OPEN_PRS_START / $MAX_OPEN_PRS)."
 
+# Own only services started by this phase. Never displace an existing model.
+ASYNC_TRIAGE=0
+if [[ "${RESEARCH_ASYNC_TRIAGE:-0}" == 1 && "${RESEARCH_TRIAGE_BACKEND:-off}" == clef &&
+      "$PRINT_PLAN_ONLY" == 0 && "$TOTAL_FETCHED" != 0 ]]; then
+  ASYNC_TRIAGE=1
+  [[ "${RESEARCH_TRIAGE_LIMIT:-24}" =~ ^([1-9][0-9]?|100)$ ]] || { echo "Invalid triage limit" >&2; exit 2; }
+elif [[ "${RESEARCH_TRIAGE_BACKEND:-off}" != off && "$TOTAL_FETCHED" != 0 ]]; then
+  triage_owns_service=0
+  triage="$(dirname "$(readlink -f "$0")")/../lib/triage.py"
+  if [[ "${RESEARCH_TRIAGE_BACKEND}" == nemotron && "${RESEARCH_TRIAGE_START:-0}" == 1 &&
+        "$ENSURE_LLM" == 1 && "$PRINT_PLAN_ONLY" == 0 ]]; then
+    busy=0
+    for service in research-llm clef2-llm clef2-backbone inkling-llm medgemma-llm nemotron-decision; do
+      case "$(systemctl --user is-active "$service.service" 2>/dev/null || true)" in
+        inactive|failed) ;;
+        *) busy=1 ;;
+      esac
+    done
+    for port in 8080 8081 8082 8090 8091 8095; do
+      if curl --noproxy '*' -s --max-time 2 "http://127.0.0.1:$port/health" >/dev/null; then busy=1; fi
+    done
+    if [[ "$busy" == 0 ]]; then
+      triage_owns_service=1
+      trap 'systemctl --user stop nemotron-decision.service' EXIT
+      systemctl --user start nemotron-decision.service || echo "Nemotron unavailable" >&2
+    fi
+  fi
+  if prioritized="$(python3 "$triage" "$RUN_LOG_DIR/triage.json" <<< "$CANDIDATES_JSON")"; then
+    CANDIDATES_JSON="$prioritized"
+  else
+    echo "Triage failed. Keeping original order." >&2
+  fi
+  if [[ "$triage_owns_service" == 1 ]]; then
+    systemctl --user stop nemotron-decision.service
+    trap - EXIT
+  fi
+fi
+
 # 4. Ensure local LLM is healthy before entering the batch loop
 if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
+  if [[ "$(systemctl --user is-active nemotron-decision.service 2>/dev/null || true)" =~ ^(active|activating|deactivating|reloading)$ ]] ||
+     curl --noproxy '*' -s --max-time 2 http://127.0.0.1:8095/health | grep -qi nemotron; then
+    echo "Externally managed Nemotron is running. Leaving it alone." >&2
+    exit 1
+  fi
   ensure_local_llm
+  if [[ "${RESEARCH_CLEF_START:-0}" == 1 && "${RESEARCH_CLEF_MODE:-auto}" != off && "$ENSURE_LLM" == 1 ]]; then
+    if systemctl --user is-active --quiet medgemma-llm.service inkling-llm.service; then
+      echo "Clef startup would displace an active service. Leaving services alone." >&2
+      [[ "${RESEARCH_CLEF_MODE:-auto}" != required ]] || exit 1
+    else
+      systemctl --user start clef2-llm.service
+      for _ in {1..30}; do
+        if curl -fsS --max-time 2 http://127.0.0.1:8090/health 2>/dev/null | grep -q '"ok"'; then break; fi
+        sleep 1
+      done
+    fi
+  fi
 fi
 
 PUBLISHED_COUNT=0
@@ -309,6 +396,33 @@ DUPLICATE_COUNT=0
 SKIPPED_HOST_COUNT=0
 SKIPPED_COOLDOWN_COUNT=0
 FAILED_COUNT=0
+SKIP_COUNT=0
+BATCH_STATUS=0
+
+mark_confirmed() {
+  if ! scholar-alerts mark-processed --article-key "$1" | jq -e '.ok == true and (.result.updated | numbers | . > 0)' >/dev/null; then
+    echo "- **Reconcile manually** — mark-processed failed for $1" >> "$DIGEST_FILE"
+    BATCH_STATUS=1
+    return 1
+  fi
+}
+
+verify_draft() {
+  local receipt="$1" url head
+  # Only a receipt from this attempt can identify a PR. Ignore chat, binary
+  # terminal output, URLs mentioned in tool results, and old /tmp files.
+  url="$(jq -er --arg doi "$DOI" --arg source "$URL" '
+    select(.url == $source and ($doi == "" or (.doi | ascii_downcase) == ($doi | ascii_downcase))) |
+    select(.published == true and .validation.valid == true and
+    (.action == "create_new" or .action == "update_existing")) | .pr_url' "$receipt")" || return 1
+  head="$(jq -er '.commit_sha | strings | select(test("^[a-f0-9]{40}$"))' "$receipt")" || return 1
+  [[ "$url" == "https://github.com/$GH_REPO/pull/"* && "${url##*/}" =~ ^[0-9]+$ ]] || return 1
+  gh pr view "${url##*/}" --repo "$GH_REPO" --json url,isDraft,state,headRefOid,files |
+    jq -er --arg url "$url" --arg head "$head" --slurpfile r "$receipt" '
+      select(.url == $url and .state == "OPEN" and .isDraft == true and .headRefOid == $head
+             and [.files[].path] == [$r[0].target_path]) | .url'
+}
+
 SEEN_PAPERS_FILE="$(mktemp)"
 trap 'rm -f "$SEEN_PAPERS_FILE"' EXIT
 
@@ -319,6 +433,14 @@ if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
     echo ""
   } >> "$DIGEST_FILE"
 fi
+
+stream_candidates() {
+  if [[ "$ASYNC_TRIAGE" == 1 ]]; then
+    python3 "$(dirname "$(readlink -f "$0")")/../lib/triage.py" "$RUN_LOG_DIR/triage.json" --stream <<< "$CANDIDATES_JSON"
+  else
+    printf '%s' "$CANDIDATES_JSON" | jq -c '.result.articles[]'
+  fi
+}
 
 while IFS= read -r row; do
   if [[ "$PUBLISHED_COUNT" -ge "$MAX_PER_RUN" ]]; then
@@ -351,7 +473,7 @@ while IFS= read -r row; do
 
   # Deduplicate sibling alerts for the same paper within this batch
   DEDUPE_ID="${PKEY:-${DOI:-$URL}}"
-  if grep -Fqx "$DEDUPE_ID" "$SEEN_PAPERS_FILE"; then
+  if grep -Fqx -- "$DEDUPE_ID" "$SEEN_PAPERS_FILE"; then
     continue
   fi
   printf '%s\n' "$DEDUPE_ID" >> "$SEEN_PAPERS_FILE"
@@ -361,7 +483,7 @@ while IFS= read -r row; do
     continue
   fi
 
-  if is_in_failure_cooldown "$AKEY" "$PKEY"; then
+  if is_held "$AKEY" "$PKEY" || is_in_failure_cooldown "$AKEY" "$PKEY"; then
     SKIPPED_COOLDOWN_COUNT=$((SKIPPED_COOLDOWN_COUNT + 1))
     continue
   fi
@@ -381,10 +503,10 @@ while IFS= read -r row; do
       matched_page="$(printf '%s' "$check_out" | jq -r '.result.hits[0].path // "wiki"' 2>/dev/null || echo "wiki")"
       echo "Duplicate ($matched_page): $TITLE"
       if [[ "$MODE" == "publish" && "$PRINT_PLAN_ONLY" -eq 0 ]]; then
-        scholar-alerts mark-processed --article-key "$AKEY" >/dev/null 2>&1 || true
+        mark_confirmed "$AKEY" || break
       fi
       if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
-        echo "- **Duplicate (marked processed):** $TITLE (\`$HOST\`, score $SCORE) — already cited in \`$matched_page\`" >> "$DIGEST_FILE"
+        echo "- **Duplicate:** $TITLE (\`$HOST\`, score $SCORE) — already cited in \`$matched_page\`" >> "$DIGEST_FILE"
       fi
       continue
     fi
@@ -401,7 +523,6 @@ while IFS= read -r row; do
 
   echo ""
   echo "=== [$ATTEMPTED_COUNT] Processing (score=$SCORE, host=$HOST): $TITLE ==="
-  clean_tmp_artifacts
 
   SAFE_KEY="$(printf '%s' "$AKEY" | tr -c 'A-Za-z0-9._-' '_')"
   ARTICLE_LOG="$RUN_LOG_DIR/${SAFE_KEY}.log"
@@ -414,32 +535,58 @@ while IFS= read -r row; do
   fi
   RUN_CMD+=("$URL")
 
-  if "${RUN_CMD[@]}" >"$ARTICLE_LOG" 2>&1; then
-    PR_URL="$(grep -Eo 'https://github\.com/[^[:space:])>"'\'']+/pull/[0-9]+' "$ARTICLE_LOG" | tail -n 1 || true)"
-    if [[ "$MODE" == "publish" ]]; then
-      if [[ -n "$PR_URL" ]]; then
-        PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
-        scholar-alerts mark-processed --article-key "$AKEY" >/dev/null 2>&1 || true
-        echo "Published draft PR: $PR_URL"
-        echo "- **Draft PR:** $PR_URL — $TITLE (\`$HOST\`, score $SCORE)" >> "$DIGEST_FILE"
-      else
-        FAILED_COUNT=$((FAILED_COUNT + 1))
-        record_failure "$AKEY" "$PKEY" "no_pr_opened"
-        echo "Finished without opening a PR (see $ARTICLE_LOG)."
-        echo "- **No PR opened:** $TITLE (\`$HOST\`, score $SCORE) — see \`$ARTICLE_LOG\`" >> "$DIGEST_FILE"
+  ARTICLE_DIR="$(mktemp -d "$RUN_LOG_DIR/$SAFE_KEY.XXXXXXXX")"
+  RECEIPT="$ARTICLE_DIR/receipt.json"
+  rc=0
+  RESEARCH_MAX_OPEN_PRS="$MAX_OPEN_PRS" RESEARCH_INPUT_TITLE="$TITLE" RESEARCH_INPUT_DOI="$DOI" RESEARCH_ARTICLE_DIR="$ARTICLE_DIR" RESEARCH_PUBLISH_RECEIPT="$RECEIPT" "${RUN_CMD[@]}" >"$ARTICLE_LOG" 2>&1 || rc=$?
+  if [[ "$MODE" == "publish" ]]; then
+    if PR_URL="$(verify_draft "$RECEIPT" 2>/dev/null)"; then
+      PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
+      echo "- **Draft PR:** $PR_URL — $TITLE (runner exit $rc)" >> "$DIGEST_FILE"
+      echo "Verified draft PR: $PR_URL"
+      mark_confirmed "$AKEY" || break
+    elif [[ -s "$RECEIPT" ]] && jq -e --arg source "$URL" '
+      .url == $source and
+      .action == "skip" and .published == false and .validation.valid == true and
+      .pr_url == "" and (.skip_reason | strings | length > 0)' "$RECEIPT" >/dev/null; then
+      reason_for_stop="$(jq -r '.disposition // ""' "$RECEIPT")"
+      record_skip
+      if [[ "$reason_for_stop" =~ ^(clef_unavailable|policy_unavailable|dirty_or_nonmain|base_diverged)$ ]]; then
+        BATCH_STATUS=1
+        break
       fi
     else
-      PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
-      echo "Completed $MODE run (see $ARTICLE_LOG)."
-      echo "- **${MODE^} ok:** $TITLE (\`$HOST\`, score $SCORE) — see \`$ARTICLE_LOG\`" >> "$DIGEST_FILE"
+      # An interrupted runner may already have created a PR. Do not spend
+      # another slot or put the article into a retry queue until reconciled.
+      FAILED_COUNT=$((FAILED_COUNT + 1))
+      BATCH_STATUS=1
+      echo "- **Stopped for reconciliation:** $TITLE (runner exit $rc, see $ARTICLE_LOG)" >> "$DIGEST_FILE"
+      break
     fi
+  elif [[ -s "$RECEIPT" ]] && jq -e '.action == "skip"' "$RECEIPT" >/dev/null; then
+    reason="$(jq -r '.disposition' "$RECEIPT")"
+    if [[ "$reason" =~ ^(tool_error|tool_output_error|verification_unavailable|verification_incomplete|policy_unavailable|clef_unavailable)$ ]]; then
+      FAILED_COUNT=$((FAILED_COUNT + 1))
+      BATCH_STATUS=1
+    else
+      SKIP_COUNT=$((SKIP_COUNT + 1))
+    fi
+    echo "- **$reason** — $TITLE (see $ARTICLE_DIR)" >> "$DIGEST_FILE"
+  elif [[ "$rc" -eq 0 ]]; then
+    PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
+    echo "- **${MODE^} ok:** $TITLE (see $ARTICLE_LOG)" >> "$DIGEST_FILE"
   else
     FAILED_COUNT=$((FAILED_COUNT + 1))
-    record_failure "$AKEY" "$PKEY" "runner_error"
-    echo "Runner failed for $TITLE (see $ARTICLE_LOG)."
-    echo "- **Failed:** $TITLE (\`$HOST\`, score $SCORE) — see \`$ARTICLE_LOG\`" >> "$DIGEST_FILE"
+    BATCH_STATUS=1
+    echo "- **Failed:** $TITLE (see $ARTICLE_LOG)" >> "$DIGEST_FILE"
   fi
-done < <(printf '%s' "$CANDIDATES_JSON" | jq -c '.result.articles[]')
+done < <(stream_candidates)
+# An early stop can close the pipe. A failure before reaching the budget needs attention.
+producer_pid=$!
+if ! wait "$producer_pid" && [[ "$PUBLISHED_COUNT" -lt "$MAX_PER_RUN" && "$ATTEMPTED_COUNT" -lt "$MAX_ATTEMPTS" ]]; then
+  echo "Candidate stream interrupted" >&2
+  BATCH_STATUS=1
+fi
 
 if [[ "$PRINT_PLAN_ONLY" -eq 1 ]]; then
   echo ""
@@ -456,9 +603,11 @@ fi
   echo "- **Fast-path duplicates skipped:** $DUPLICATE_COUNT"
   echo "- **Skipped by host filter:** $SKIPPED_HOST_COUNT"
   echo "- **Skipped by failure cooldown (${RETRY_FAILED_DAYS}d):** $SKIPPED_COOLDOWN_COUNT"
-  echo "- **Failures / no PR:** $FAILED_COUNT"
+  echo "- **Intentional skips:** $SKIP_COUNT"
+  echo "- **Failures / unresolved:** $FAILED_COUNT"
   echo "- **Finished:** $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } >> "$DIGEST_FILE"
 
 echo ""
 echo "Autopilot batch complete. Digest written to: $DIGEST_FILE"
+exit "$BATCH_STATUS"
