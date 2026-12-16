@@ -1,6 +1,5 @@
 """Offline batch integration tests with fake tools and isolated logs."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -70,6 +69,8 @@ if [[ "$CASE" == late_error ]]; then exit 2; fi
             env = dict(PATH=f"{root}:/usr/bin:/bin", HOME=path, CASE=mode,
                        RESEARCH_PIPELINE_ENV=str(root/"env"), XDG_RUNTIME_DIR=path,
                        WORKSPACE_ROOT=path)
+            if mode == "async":
+                env.update(RESEARCH_TRIAGE_BACKEND="clef", RESEARCH_ASYNC_TRIAGE="1")
             if mode in {"busy", "idle"}:
                 env.update(RESEARCH_TRIAGE_BACKEND="nemotron", RESEARCH_TRIAGE_START="1")
             proc = subprocess.run([runner, "--no-sync", "--max-per-run", "1"], cwd=root,
@@ -84,7 +85,7 @@ if [[ "$CASE" == late_error ]]; then exit 2; fi
             return proc.returncode, marked, (root/"attempts").read_text().splitlines(), digest
 
     def test_binary_log_and_cap(self):
-        for mode in ("success", "late_error"):
+        for mode in ("success", "late_error", "async"):
             code, marked, attempts, digest = self.batch(mode)
             self.assertEqual((code, marked, len(attempts)), (0, "1\n", 1), digest)
             self.assertIn("/pull/49", digest)

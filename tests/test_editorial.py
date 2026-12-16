@@ -95,3 +95,39 @@ class PairedArticles(unittest.TestCase):
             for item in record:
                 self.assertEqual(item["score"]["correct"], 2)
                 self.assertEqual(item["audit"]["accepted"], [False])
+
+
+class Effort(unittest.TestCase):
+    def test_measure_real_edits_and_screening(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            editorial.write(folder / "review.json", {})
+            item = dict(text="original", heading="heading", subsection="label", source_quote="proof")
+            editorial.write(folder / "plan.json", dict(bullets=[item]))
+            editorial.start(folder, "ai")
+            editorial.finish(folder, "edit", ["population"], 1)
+            editorial.work_start(folder)
+            with self.assertRaises(ValueError):
+                editorial.work_finish(folder, "accept")
+            bad = folder / "wrong.json"
+            editorial.write(bad, dict(bullets=[dict(item, source_quote="other")]))
+            with self.assertRaises(ValueError):
+                editorial.work_finish(folder, "accept", bad, 1)
+            good = folder / "fixed.json"
+            editorial.write(good, dict(bullets=[dict(item, text="revised")]))
+            editorial.work_finish(folder, "accept", good, 1, 1)
+            summary = editorial.summarize([folder])["effort"]
+            self.assertEqual(summary["approved"], 1)
+            self.assertEqual(summary["corrected_pct"], 100)
+            self.assertEqual(summary["factual_error_pct"], 100)
+            self.assertEqual(summary["unchanged"], 0)
+            with self.assertRaises(FileExistsError):
+                editorial.work_finish(folder, "accept", good, 1)
+
+    def test_pending_does_not_inflate_rate(self):
+        rows = [dict(kind="candidate", seconds=15)] * 2 + [dict(kind="hold", seconds=5)]
+        complete = dict(decision="accept", applied=0, factual_errors=0, seconds=5)
+        self.assertIsNone(editorial.effort(rows, [complete])["approved_per_hour"])
+        stats = editorial.effort(rows, [complete, dict(complete, decision="reject")])
+        self.assertEqual(stats["approved_per_hour"], 80)
+        self.assertEqual(stats["accepted_unchanged_pct"], 50)
