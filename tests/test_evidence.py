@@ -250,3 +250,35 @@ class PassageTests(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(controller.Hold, "markup_review"):
                     controller.evidence(plan, packet, candidates)
+
+
+class Context(unittest.TestCase):
+    def test_scope_requires_unambiguous_local_cues(self):
+        self.assertEqual(findings.supported_scope("unknown","cultured cells","in vitro"),"in_vitro")
+        self.assertEqual(findings.supported_scope("unknown","in gastric cells","in vitro"),"unknown")
+        self.assertEqual(findings.supported_scope("unknown","in gastric cells","in adults"),"unknown")
+        self.assertEqual(findings.supported_scope("unknown","in adults and in mice","in adults"),"unknown")
+        self.assertEqual(findings.supported_scope("animal","in adults","in adults"),"animal")
+
+    def test_strip_unquoted_counts_without_rewriting_evidence(self):
+        record = dict(population="mice (n=4 per group)", time="12 days", source={"quote":"No difference in mice."})
+        result = findings.prose_record(record,True)
+        self.assertEqual(result["population"],"mice")
+        self.assertEqual(result["time"],"")
+        self.assertIn("n=4",record["population"])
+        record["source"]["quote"]="In mice (n=4 per group) no difference occurred."
+        self.assertIn("n=4",findings.prose_record(record,False)["population"])
+        self.assertIn("n=4",findings.prose_record(record,True)["population"])
+        record["source"]["quote"]="At 4 weeks no difference occurred."
+        self.assertNotIn("n=4",findings.prose_record(record,True)["population"])
+
+
+class Contrast(unittest.TestCase):
+    def test_adjacent_positive_subgroup_preserves_exact_quote(self):
+        first="There was no significant difference overall."
+        second="However, subgroup analyses found that higher intake significantly reduced the endpoint (P = 0.04)."
+        body=first+" "+second+" Other analyses used regression."
+        spans=findings.passages(body)
+        self.assertEqual(findings.adjacent_contrast(body,spans[0]),first+" "+second)
+        self.assertIsNone(findings.adjacent_contrast(first+" Further work is needed.", spans[0]))
+        self.assertIsNone(findings.adjacent_contrast(first+" References "+second,spans[0]))

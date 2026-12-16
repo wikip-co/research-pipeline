@@ -191,6 +191,8 @@ def verify_findings(packet, plan, locations):
         "without an effect size. Never infer significance, certainty, safety or the size of the effect. "
         "Distinguish missing precision from contradictory evidence. Flag contradictions affecting the finding. "
         "Require matching preparations, co-interventions, study arms and outcomes. Distinguish separate trials. "
+        "Flag a sentence that describes separate treatment arms as combined administration. "
+        "Flag a null or positive finding that omits a dose with a different result from adjacent sentences. "
         "Flag subgroup benefits presented without the overall null result, omitted combination ingredients, "
         "missing very small group sizes in the quote and endpoints bundled under misleading headings."
     )
@@ -479,8 +481,10 @@ class Job:
         if replay or not article.get("abstract"):
             score = self.fit("archive", article["title"] + "\n" + text[:3000])
             self.scope_pending = score is not None and score < .5
-        secondary = False
-        if self.scope_pending:
+        secondary = os.getenv("RESEARCH_BACKGROUND_ONLY") == "1"
+        if secondary and (self.mode != "draft" or self.reviewed or verification["coverage"] != "full"):
+            raise Hold("background_review")
+        if self.scope_pending and not secondary:
             if not self.reviewed and os.getenv("RESEARCH_DRAFT_MODE") != "evidence":
                 raise Hold("scope_review")
             sample = findings.review_sample(article["title"], text)
@@ -524,6 +528,17 @@ class Job:
         save(self.root / "packet.json", packet)
         hits = self.call("match", *wiki, "match", "--title", packet["title"], "--text-file", body, "--limit", "8")
         candidates = [{key: item[key] for key in ("path", "title", "score")} for item in hits["matches"]]
+        # The introduction can discuss items absent from the title or first page.
+        # Extend only the secondary candidate list, never let a model name a path.
+        if coverage == "full" and (secondary or self.reviewed):
+            excerpts = background.passages(text)
+            if excerpts:
+                subset = self.root / "background.txt"
+                subset.write_text("\n".join(excerpts))
+                extra = self.call("background_match", *wiki, "match", "--text-file", subset, "--limit", "12")
+                paths = {page["path"] for page in candidates}
+                candidates.extend({k: item[k] for k in ("path", "title", "score")}
+                                  for item in extra["matches"] if item["path"] not in paths)
         if not candidates:
             raise Hold("new_page")
         save(self.root / "candidates.json", candidates)

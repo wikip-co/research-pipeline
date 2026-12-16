@@ -6,6 +6,7 @@ EFFORT="high"
 MODE="draft"
 BACKLOG=0
 PRINT_ONLY=0
+BACKGROUND_ONLY=0
 REPLAY=""
 REVIEWED=""
 SHARE=""
@@ -20,6 +21,7 @@ Run the bounded local research controller on a single ad-hoc URL
 or the next unprocessed 'selected' article from scholar-alerts.
 
 Options:
+  --background         Draft one cited statement from a verified introduction for editorial review.
   --reviewed DIR       Recheck a previously validated dry run against fresh metadata and the saved archive.
   --share-proton HASH  With --reviewed and --publish, share this approved PDF SHA-256 as a public copy.
   --backlog            Pick 1 unprocessed 'selected' article from scholar-alerts.
@@ -43,6 +45,7 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --background) BACKGROUND_ONLY=1; shift ;;
     --reviewed) REVIEWED="$2"; shift 2 ;;
     --share-proton) SHARE="$2"; shift 2 ;;
     --replay) REPLAY="$2"; shift 2 ;;
@@ -68,6 +71,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$BACKGROUND_ONLY" == 1 && ( "$MODE" != draft || -n "$REVIEWED" ) ]]; then
+  echo "Background selection requires a dry run. Publish only through a separate reviewed plan." >&2
+  exit 2
+fi
 if [[ -n "$SHARE" && ( "$MODE" != publish || -z "$REVIEWED" || ! "$SHARE" =~ ^[a-f0-9]{64}$ ) ]]; then
   echo "Sharing requires a reviewed PDF hash and explicit publication." >&2
   exit 2
@@ -112,5 +119,12 @@ if [[ "$BACKLOG" == 1 ]]; then
   RESEARCH_INPUT_DOI="$(jq -r '.doi // ""' <<< "$row")"
   export RESEARCH_INPUT_TITLE RESEARCH_INPUT_DOI
 fi
+if [[ "$BACKGROUND_ONLY" == 1 ]]; then
+  export RESEARCH_DRAFT_MODE=evidence
+  unset RESEARCH_REPLAY_PLAN
+elif [[ "$MODE" == draft && -z "$REVIEWED" ]]; then
+  export RESEARCH_DRAFT_MODE="${RESEARCH_DRAFT_MODE:-evidence}"
+fi
+export RESEARCH_BACKGROUND_ONLY="$BACKGROUND_ONLY"
 export RESEARCH_REVIEW_DIR="$REVIEWED" RESEARCH_APPROVED_PDF="$SHARE"
 exec python3 "$(dirname "$(readlink -f "$0")")/../lib/controller.py" "$MODE" "$URL"
