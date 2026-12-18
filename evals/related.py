@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from editorial import load, write
-from retrieval import REVISION, TextEncoder, lexical, passages
+from retrieval import REVISION, TextEncoder, fuse, lexical, passages
 
 
 def document_vectors(encoder, texts, archive, cache):
@@ -40,7 +40,9 @@ def document_vectors(encoder, texts, archive, cache):
     return vectors, False
 
 
-def related(folder, encoder, query=None, cache=None):
+def related(folder, encoder, query=None, cache=None, *, hybrid=False):
+    if hybrid and encoder is None:
+        raise ValueError("Hybrid search requires embeddings")
     packet = load(folder / "packet.json")
     record = load(folder / "records.json") if (folder / "records.json").exists() else {}
     if record and record["archive_sha256"] != packet["archive_sha256"]:
@@ -81,6 +83,8 @@ def related(folder, encoder, query=None, cache=None):
         order = (
             scores.argsort(descending=True).tolist() if encoder else lexical(q, texts)
         )
+        if hybrid:
+            order = fuse(lexical(q, texts), order)
         hits = []
         for index in order:
             s = pool[index]
@@ -96,7 +100,9 @@ def related(folder, encoder, query=None, cache=None):
         archive_sha256=packet["archive_sha256"],
         groups=groups,
         cached=cached,
-        method="EmbeddingGemma Biomed 512" if encoder else "BM25",
+        method="BM25 + EmbeddingGemma Biomed 512"
+        if hybrid
+        else ("EmbeddingGemma Biomed 512" if encoder else "BM25"),
         revision=REVISION if encoder else None,
     )
 
@@ -106,7 +112,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", nargs="+", type=Path)
     parser.add_argument("--query")
-    parser.add_argument(
+    ranker = parser.add_mutually_exclusive_group()
+    ranker.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="Combine keyword and embedding ranks on CPU",
+    )
+    ranker.add_argument(
         "--embedding",
         action="store_true",
         help="Use the locally cached text model on CPU",
@@ -118,11 +130,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.out and len(args.folders) != 1:
         parser.error("Use one source for --out")
-    if args.index_dir and not args.embedding:
-        parser.error("--index-dir requires --embedding")
-    model = TextEncoder() if args.embedding else None
+    if args.index_dir and not (args.embedding or args.hybrid):
+        parser.error("--index-dir requires --embedding or --hybrid")
+    model = TextEncoder() if args.embedding or args.hybrid else None
     for folder in args.folders:
         write(
             args.out or folder / "related.json",
-            related(folder, model, args.query, args.index_dir),
+            related(folder, model, args.query, args.index_dir, hybrid=args.hybrid),
         )

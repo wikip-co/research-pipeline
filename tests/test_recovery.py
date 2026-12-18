@@ -279,3 +279,10 @@ class Rates(unittest.TestCase):
                 "A reduction of 30% was observed.", "The endpoint fell."
             )
         )
+
+
+class Hybrid(unittest.TestCase):
+    def test_one_candidate_per_passage_and_opt_in(self):
+        self.assertEqual(retrieval.fuse([1, 0, 2], [1, 2, 0]), [1, 0, 2])
+        with self.assertRaisesRegex(ValueError, "requires embeddings"):
+            related.related(Path("missing"), None, hybrid=True)
