@@ -169,3 +169,11 @@ research-autopilot
 ## License
 
 MIT
+
+### Extract statements from a saved review
+
+Use `python3 evals/statements.py "$DRAFT_FOLDER"` with the local Qwen service ready. The dashboard runs this command under its queue lock. Keep stdout private. It contains excerpts of the archived paper. The folder needs the original verified article text, packet, verification receipt and review artifacts.
+
+The extractor reads structured and unstructured abstracts, conclusions, introductions, discussions, limitations and selected results. Each section has a separate character budget. Plain text is the fallback for an unrecognized layout. Separate section passes allow multiple subjects in one paper. A ranking pass can suggest highlights. It cannot approve a statement or drop the remaining suggestions. The output contains the draft digest, source hash and normalized character offsets. Citation markers are evidence from the paper, never fabricated bibliography entries.
+
+Statement suggestions are separate from the original, bounded publisher plan. The editor must check interpretation, context and destination. A matching span establishes where the quote came from. It does not establish that the model's interpretation is correct. Source text can be incomplete or out of order, especially in multi-column PDFs.
