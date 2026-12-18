@@ -66,3 +66,13 @@ class BackgroundSelection(unittest.TestCase):
         self.assertTrue(
             background.passages("## Introduction In mice, ginger reduced inflammation (Smith et al., 2021).")
         )
+
+
+class Specificity(unittest.TestCase):
+    def test_compound_not_its_parent_or_food(self):
+        quote = "Epigallocatechin gallate (EGCG) is a type of catechin enriched in green tea with antioxidant activity [2]."
+        pages = [{"title":x} for x in ("Green Tea","Catechin","Epigallocatechin gallate")]
+        self.assertEqual(background.choices_for("## Introduction "+quote,pages),[(pages[2],quote)])
+        self.assertFalse(background.choices_for("## Introduction "+quote,pages[:2]))
+        self.assertFalse(background.supports_target("Pectins found in various fruits and vegetables inhibit activity [1].", "Fruits and Vegetables"))
+        self.assertTrue(background.supports_target("Prior work reported that ginger reduced pain in mice [2].","Ginger"))

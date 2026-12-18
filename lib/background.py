@@ -36,9 +36,31 @@ def passages(body):
     return list(dict.fromkeys(found))
 
 
+def subject(quote):
+    """Prefer the named compound over its parent class or a food it occurs in."""
+    specific = re.match(
+        r"(?P<substance>[\w ‐-]{3,85}?)(?:\s*\([^()]{1,40}\))?\s+"
+        r"(?:is|are)\s+(?:an?\s+)?(?:type|form|member|class|kind)\s+of\b",
+        quote, re.I,
+    )
+    return specific["substance"].strip() if specific else None
+
+
+def supports_target(quote, title):
+    if len(title) < 3:
+        return False
+    pattern = rf"(?<!\w){re.escape(title)}(?!\w)"
+    if name := subject(quote):
+        return name.casefold() == title.casefold()
+    # Naming a food as a source of a constituent cannot establish a food-level effect.
+    if re.search(rf"\b(?:found in|present in|derived from|enriched in)\s+(?:(?:various|many|several)\s+)?{pattern}",quote,re.I):
+        return False
+    return bool(re.search(pattern,quote,re.I))
+
+
 def choices_for(body, candidates):
-    return [(page, q) for q in passages(body) for page in candidates
-            if len(page["title"]) >= 3 and re.search(rf"(?<!\w){re.escape(page['title'])}(?!\w)",q,re.I)]
+    choices = [(page, q) for q in passages(body) for page in candidates if supports_target(q,page["title"])]
+    return sorted(choices,key=lambda pair:subject(pair[1]) is None)
 
 
 def propose(packet, candidates, complete):
