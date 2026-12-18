@@ -282,3 +282,20 @@ class Contrast(unittest.TestCase):
         self.assertEqual(findings.adjacent_contrast(body,spans[0]),first+" "+second)
         self.assertIsNone(findings.adjacent_contrast(first+" Further work is needed.", spans[0]))
         self.assertIsNone(findings.adjacent_contrast(first+" References "+second,spans[0]))
+
+
+class OutcomeComparator(unittest.TestCase):
+    def test_endpoint_overrides_study_comparator_without_rewriting_evidence(self):
+        for quote in (
+            "Decreases were observed in the intervention group and were not significant.",
+            "Interactions between compounds were synergistic at 48 hours.",
+            "The combination index showed synergy at 48 hours.",
+        ):
+            src = dict(population="patients",comparator="placebo",source=dict(quote=quote))
+            self.assertEqual(findings.prose_record(src, None)["comparator"], "")
+            self.assertEqual(src["comparator"], "placebo")
+
+    def test_direct_comparison_retained(self):
+        src=dict(population="participants", comparator="control",
+                 source=dict(quote="No difference was observed between groups."))
+        self.assertEqual(findings.prose_record(src, None)["comparator"], "control")
