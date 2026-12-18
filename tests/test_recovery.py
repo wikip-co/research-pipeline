@@ -223,3 +223,37 @@ class Pairs(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 compare(old, invalid, 2)
+
+
+class Cache(unittest.TestCase):
+    def test_vector_cache_rebuilds_and_separates_sources(self):
+        try:
+            import torch
+        except ImportError:
+            self.skipTest("Requires the optional text-encoder environment")
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            encoder = SimpleNamespace(
+                torch=torch, encode=lambda prompts: torch.ones(len(prompts), 768)
+            )
+            initial, hit = related.document_vectors(
+                encoder, ["one", "two"], "source", cache
+            )
+            self.assertFalse(hit)
+            warm, hit = related.document_vectors(
+                encoder, ["one", "two"], "source", cache
+            )
+            self.assertTrue(hit)
+            self.assertTrue(torch.equal(initial, warm))
+            path = next(cache.glob("*.f32"))
+            with path.open("r+b") as f:
+                f.write(b"damaged")
+            for key, docs in (
+                ("source", ["one", "two"]),
+                ("source", ["two", "one"]),
+                ("other", ["one", "two"]),
+            ):
+                _, hit = related.document_vectors(encoder, docs, key, cache)
+                self.assertFalse(hit)

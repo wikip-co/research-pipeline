@@ -1,6 +1,9 @@
 """Find additional local passages to inspect. Never changes selected evidence or approves a draft."""
 
 import argparse
+import hashlib
+import json
+import tempfile
 import os
 from pathlib import Path
 
@@ -8,7 +11,36 @@ from editorial import load, write
 from retrieval import REVISION, TextEncoder, lexical, passages
 
 
-def related(folder, encoder, query=None):
+def document_vectors(encoder, texts, archive, cache):
+    """A private data-only cache. Bind the exact ordered inputs and encoder revision."""
+    prompts = ["title: none | text: " + s for s in texts]
+    if cache is not None:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        key = hashlib.sha256(
+            json.dumps([REVISION, archive, "mean-bf16-512-v1", prompts]).encode()
+        ).hexdigest()
+        path = cache / (key + ".f32")
+        expected = 32 + len(texts) * 512 * 4
+        if path.is_file() and path.stat().st_size == expected:
+            data = path.read_bytes()
+            if data[:32] == hashlib.sha256(data[32:]).digest():
+                vectors = encoder.torch.frombuffer(
+                    bytearray(data[32:]), dtype=encoder.torch.float32
+                ).reshape(len(texts), 512)
+                if encoder.torch.isfinite(vectors).all():
+                    return vectors, True
+    vectors = encoder.torch.nn.functional.normalize(
+        encoder.encode(prompts)[:, :512], dim=1
+    )
+    if cache is not None:
+        data = vectors.contiguous().numpy().tobytes()
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as out:
+            out.write(hashlib.sha256(data).digest() + data)
+        os.replace(out.name, path)
+    return vectors, False
+
+
+def related(folder, encoder, query=None, cache=None):
     packet = load(folder / "packet.json")
     record = load(folder / "records.json") if (folder / "records.json").exists() else {}
     if record and record["archive_sha256"] != packet["archive_sha256"]:
@@ -34,15 +66,18 @@ def related(folder, encoder, query=None):
     selected = [r["source"] for r in record.get("findings", [])]
     if any(body[s["start"] : s["end"]] != s["quote"] for s in selected):
         raise ValueError("Unverified selection")
+    cached = False
     if encoder:
-        vectors = encoder.encode(
-            ["title: none | text: " + s for s in texts]
-            + ["task: search result | query: " + q for q in questions]
+        docs, cached = document_vectors(encoder, texts, packet["archive_sha256"], cache)
+        queries = encoder.torch.nn.functional.normalize(
+            encoder.encode(["task: search result | query: " + q for q in questions])[
+                :, :512
+            ],
+            dim=1,
         )
-        vectors = encoder.torch.nn.functional.normalize(vectors[:, :512], dim=1)
     groups = []
     for j, q in enumerate(questions):
-        scores = (vectors[: len(pool)] @ vectors[len(pool) + j]) if encoder else None
+        scores = (docs @ queries[j]) if encoder else None
         order = (
             scores.argsort(descending=True).tolist() if encoder else lexical(q, texts)
         )
@@ -60,6 +95,7 @@ def related(folder, encoder, query=None):
     return dict(
         archive_sha256=packet["archive_sha256"],
         groups=groups,
+        cached=cached,
         method="EmbeddingGemma Biomed 512" if encoder else "BM25",
         revision=REVISION if encoder else None,
     )
@@ -75,7 +111,18 @@ if __name__ == "__main__":
         action="store_true",
         help="Use the locally cached text model on CPU",
     )
+    parser.add_argument("--index-dir", type=Path)
+    parser.add_argument(
+        "--out", type=Path, help="New output file for a single ad hoc search"
+    )
     args = parser.parse_args()
+    if args.out and len(args.folders) != 1:
+        parser.error("Use one source for --out")
+    if args.index_dir and not args.embedding:
+        parser.error("--index-dir requires --embedding")
     model = TextEncoder() if args.embedding else None
     for folder in args.folders:
-        write(folder / "related.json", related(folder, model, args.query))
+        write(
+            args.out or folder / "related.json",
+            related(folder, model, args.query, args.index_dir),
+        )
