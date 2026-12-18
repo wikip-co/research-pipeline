@@ -8,7 +8,7 @@ import subprocess
 import time
 
 
-def attempt(packet, directory, mode, clef, *, timeout=650, background_target=None):
+def attempt(packet, directory, mode, clef, *, timeout=650, background_target=None, recovery=False):
     directory.mkdir(mode=0o700)
     env = dict(os.environ, RESEARCH_ARTICLE_DIR=str(directory),
                RESEARCH_CLEF_MODE=clef, RESEARCH_FOCUSED_EXCERPTS=str(int(mode == "focused")))
@@ -17,6 +17,11 @@ def attempt(packet, directory, mode, clef, *, timeout=650, background_target=Non
     for key in ("RESEARCH_REPLAY_PLAN", "RESEARCH_PUBLISH_RECEIPT", "RESEARCH_INPUT_TITLE", "RESEARCH_INPUT_DOI"):
         env.pop(key, None)
     env.pop("RESEARCH_BACKGROUND_TARGET", None)
+    env.pop("RESEARCH_RECOVERY_PROFILE", None)
+    if recovery:
+        if background_target or mode != "evidence":
+            raise ValueError("Retry only primary evidence selection")
+        env["RESEARCH_RECOVERY_PROFILE"] = "1"
     if background_target:
         if mode != "evidence":
             raise ValueError("Secondary targets require evidence mode")

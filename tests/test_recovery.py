@@ -286,3 +286,56 @@ class Hybrid(unittest.TestCase):
         self.assertEqual(retrieval.fuse([1, 0, 2], [1, 2, 0]), [1, 0, 2])
         with self.assertRaisesRegex(ValueError, "requires embeddings"):
             related.related(Path("missing"), None, hybrid=True)
+
+
+class Retry(unittest.TestCase):
+    def test_eligible_once_and_only_after_held_primary(self):
+        for disposition, has_selection, retries in [
+            ("candidate", True, 0),
+            ("identity_review", True, 0),
+            ("evidence_review", False, 0),
+            ("scope_review", True, 0),
+            ("validation_review", True, 1),
+            ("support_review", True, 1),
+        ]:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "input.json"
+                source.write_text("{}")
+                calls = []
+
+                def simulate(
+                    packet, folder, mode, clef, background_target, recovery=False
+                ):
+                    calls.append(recovery)
+                    folder.mkdir()
+                    if has_selection:
+                        (folder / "selection.json").write_text("{}")
+                    if disposition == "candidate":
+                        (folder / "plan.json").write_text(
+                            json.dumps(
+                                dict(
+                                    target_path="ginger.md",
+                                    bullets=[dict(claim_kind="source_finding")],
+                                )
+                            )
+                        )
+                    return dict(outcome=disposition)
+
+                with patch.object(contributions, "attempt", side_effect=simulate):
+                    contributions.run(source, root / "out", extra=0, recover=True)
+                self.assertEqual(calls, [False] + [True] * retries)
+
+    def test_retry_profile_does_not_apply_to_publication(self):
+        import os
+        import controller
+
+        with patch.dict(os.environ, RESEARCH_RECOVERY_PROFILE="1"):
+            job = object.__new__(controller.Job)
+            job.mode = "publish"
+            with self.assertRaisesRegex(controller.Hold, "recovery_requires_replay"):
+                job.run()
+        with self.assertRaises(ValueError), tempfile.TemporaryDirectory() as d:
+            contributions.attempt(
+                Path("missing"), Path(d) / "run", "fixed", "off", recovery=True
+            )
