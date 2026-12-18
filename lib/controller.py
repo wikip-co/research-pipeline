@@ -79,6 +79,8 @@ def evidence(plan, packet, candidates):
         raise Hold("claim_count")
     for b in plan["bullets"]:
         offset, quote = locate(body, b["source_quote"], "quote_missing")
+        if not anchors.response_rate_preserved(quote,b["text"]):
+            raise Hold("response_rate_review")
         if b["heading"] not in {"## Healing Properties", "## Disease / Symptom Treatment", "## Side Effects", "## Adverse Reactions"}:
             raise Hold("heading_review")
         # A bracketed numerical interval is prose. Keep rejecting Markdown links.

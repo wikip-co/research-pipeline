@@ -171,3 +171,31 @@ def observed_sample(title, body):
             if len(selected) == 4:
                 break
     return "\n".join([title[:400], *selected]) if selected else ""
+
+
+def response_rate_preserved(quote, claim):
+    """A responder fraction does not quantify the magnitude of the average change."""
+    pattern = (
+        r"\b\d+(?:\.\d+)?\s*%\s+of\s+(?:the\s+)?(?:participants|patients|subjects|adults|volunteers)"
+        r"[^.!?]{0,100}?\b(?:experienced|achieved|had|reported|reached|showed|met)\b"
+        r"[^.!?]{0,32}?(\d+(?:\.\d+)?)\s*%\s+(?:reduction|improvement|decrease|increase|decline|change)\b"
+    )
+    cutoffs = re.findall(pattern, quote, re.IGNORECASE)
+    if not cutoffs:
+        return True
+    fraction = re.search(
+        r"\b(?:proportion|percentage|fraction|share|responders?|response rates?|more (?:participants|patients|subjects)|"
+        r"fewer (?:participants|patients|subjects))\b|\d\s*%\s+of\b",
+        claim,
+        re.IGNORECASE,
+    )
+    return bool(fraction) and all(
+        re.search(
+            r"(?<![\d.])"
+            + re.escape(value)
+            + r"\s*%\s+(?:reduction|improvement|decrease|increase|decline|change)\b",
+            claim,
+            re.IGNORECASE,
+        )
+        for value in cutoffs
+    )
