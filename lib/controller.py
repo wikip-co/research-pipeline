@@ -648,7 +648,8 @@ class Job:
             raise Hold("scope_review")
         if cited:
             if (len(locations) != 1 or packet["coverage"] != "full"
-                    or locations[0]["quote"] not in background.passages(text)):
+                    or locations[0]["quote"] not in background.passages(text)
+                    or not background.supports_target(locations[0]["quote"], plan["target_entity"])):
                 raise Hold("background_review")
             if self.mode != "draft" and not self.reviewed:
                 raise Hold("review_required")
