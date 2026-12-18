@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Research · Editorial review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ef;color:#203934;font:16px/1.5 system-ui}
+header,footer,nav{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header{background:#143932;color:white;padding:14px 4%}header strong{letter-spacing:.05em}
+main{width:min(1240px,94vw);margin:22px auto 32px}article{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+section{background:white;border:1px solid #d6dfd9;padding:20px;min-width:0;border-radius:10px}
+nav{justify-content:space-between}button,select,input,textarea{font:inherit;color:inherit;padding:8px 12px;border:1px solid #9aaea5;border-radius:6px;background:white}
+textarea,input:not([type=checkbox]){display:block;width:100%;margin:5px 0 14px}textarea{min-height:124px;resize:vertical}
+button{cursor:pointer;color:#143932}button:hover{background:#d7ebe3}button:disabled{opacity:.45;cursor:auto}
+button.main{color:white;background:#16624f;border-color:#16624f}h1{font:600 25px/1.22 Georgia;margin:18px 0 6px}h2{font-size:17px;margin:0 0 12px}
+p,blockquote,pre,h1,summary{overflow-wrap:anywhere}pre{white-space:pre-wrap;font-size:14px}summary{cursor:pointer;font-weight:600}
+blockquote{margin:0 0 14px;border-left:4px solid #589887;padding:12px;background:#f0f7f3}
+details{border-top:1px solid #dce5e2;padding:12px 0}small{display:block;color:#526961;margin:4px 0 14px}
+footer{margin-top:18px;padding:18px;background:#e3eae5;border-radius:10px}#note{flex:1;min-width:180px;margin:0}
+#clock{margin-left:auto;font-variant-numeric:tabular-nums}.warning{color:#863b17;background:#fcf1dc;padding:10px}
+@media(max-width:780px){article{grid-template-columns:1fr}section{padding:14px}}
+</style>
+<header><strong>Research / Editorial review</strong><span id="count"></span><span id="clock"></span><button id="timer">Start timing</button><button id="export">Save decisions</button></header>
+<main><nav><button id="prev">← Previous</button><select id="jump" aria-label="Draft"></select><button id="next">Next →</button></nav>
+<h1 id="title"></h1><small id="meta"></small>
+<article><section id="draft"></section><section id="source"></section></article>
+<footer><select id="decision" aria-label="Editorial decision"></select><label><input type="checkbox" id="factual"> Factual issue</label><input placeholder="Editorial note" aria-label="Editorial note" id="note"><button class="main" id="record">Record decision</button></footer>
+<p aria-live="polite" id="status"></p>
+<small>Offline review only. Timing pauses when this tab is hidden. Save decisions before closing. Edits require another validation pass. Nothing here publishes content.</small>
+</main>
+<script>
+"use strict";
+const cards=/*CARDS*/;
+const el=id=>document.getElementById(id);
+const add=(parent,tag,text)=>{const n=document.createElement(tag); n.textContent=text;parent.append(n);return n};
+const detail=(parent,label,text)=>{if(!text)return;const box=add(parent,"details","");add(box,"summary",label);add(box,"pre",typeof text==="string"?text:JSON.stringify(text,null,2))};
+const rows=cards.map(c=>({digest:c.digest,seconds:0,claims:c.kind==="candidate"?c.claims.map(b=>({text:b.text,subsection:b.subsection})):[],note:"",factual:false,decision:""}));
+let idx=0,start=null,dirty=false;
+function elapsed(){return rows[idx].seconds+(start===null?0:(performance.now()-start)/1000)}
+function pause(){rows[idx].seconds=elapsed();start=null;el("timer").textContent="Resume timing"}
+function timing(){if(start!==null)pause();else{start=performance.now();el("timer").textContent="Pause"}}
+function count(){el("count").textContent=rows.filter(r=>r.decision).length+" / "+rows.length+" recorded"}
+function changed(){dirty=true;rows[idx].decision="";count();el("status").textContent="Record your changes before moving on."}
+function show(i){
+ pause();idx=i;const c=cards[i],row=rows[i];el("jump").value=i;el("prev").disabled=!i;el("next").disabled=i===cards.length-1;
+ el("title").textContent=c.title||"Source unavailable";el("meta").textContent=[c.doi,c.coverage,c.disposition||c.kind].filter(Boolean).join("   ·   ");
+ const d=el("draft"),s=el("source");d.replaceChildren();s.replaceChildren();
+ add(d,"h2",c.target||"Held for inspection");add(s,"h2","Evidence and qualifications");
+ if(c.coverage!=="full"||c.background.basis)add(s,"p",c.background.basis?"Cited background. Original study unchecked.":"Access level · "+(c.coverage||"unverified")).className="warning";
+ c.claims.forEach((b,j)=>{
+   add(d,"small",b.heading+" · "+b.evidence_scope);
+   if(c.kind==="candidate"){
+     for(const key of ["subsection","text"]){
+       const label=add(d,"label",key==="text"?"Proposed statement":"Subsection");
+       const input=add(label,key==="text"?"textarea":"input","");
+       input.value=row.claims[j][key];input.oninput=()=>{row.claims[j][key]=input.value;changed()};
+     }
+   }else add(d,"p",b.text);
+   add(s,"small","Evidence "+(j+1)+" · "+b.claim_kind);add(s,"blockquote",b.source_quote);
+   if(b.certainty_quote)add(s,"blockquote",b.certainty_quote);
+   detail(s,"Surrounding passage",c.source[j]?.context);
+   detail(s,"Quantities and source offsets",c.records[j]?.provenance);
+ });
+ detail(d,"Original rendered change",c.diff);detail(d,"Existing page context",c.context);
+ if(c.validation?.errors?.length)add(s,"p",c.validation.errors.join(" · ")).className="warning";
+ for(const group of c.related?.groups||[])detail(s,"Additional passages · "+c.related.method+" · "+group.query,group.hits.map(h=>"["+h.start+"–"+h.end+"] "+h.quote).join("\n\n"));
+ detail(s,"Abstract",c.abstract);detail(s,"Evidence audit",c.audit);detail(s,"Claim support",c.support);
+ const choices=c.kind==="candidate"?["accept","defer","reject"]:["recoverable","justified","unresolved"];
+ el("decision").replaceChildren(new Option("Choose decision",""),...choices.map(x=>new Option(x,x)));
+ el("decision").value=row.decision;el("note").value=row.note;el("factual").checked=row.factual;
+ el("status").textContent=row.decision?"Decision recorded locally.":"Start timing to record a decision.";
+ el("timer").textContent=row.seconds?"Resume timing":"Start timing";count();
+}
+cards.forEach((c,i)=>el("jump").add(new Option((i+1)+" · "+(c.target||c.disposition||c.kind),i)));
+el("jump").onchange=e=>show(Number(e.target.value));
+el("prev").onclick=()=>show(idx-1);el("next").onclick=()=>show(idx+1);el("timer").onclick=timing;
+document.onvisibilitychange=()=>{if(document.hidden)pause()};
+setInterval(()=>{el("clock").textContent=elapsed().toFixed(1)+" s"},100);
+el("note").oninput=()=>{rows[idx].note=el("note").value;changed()};
+el("decision").onchange=changed;el("factual").onchange=()=>{rows[idx].factual=el("factual").checked;changed()};
+el("record").onclick=()=>{
+ const row=rows[idx],decision=el("decision").value;
+ if(!decision||elapsed()<=0||row.claims.some(b=>!b.text.trim()||!b.subsection.trim())){el("status").textContent="Time the review, complete each field and select a decision.";return}
+ if(decision==="accept"&&row.factual&&!row.claims.some((b,i)=>b.text!==cards[idx].claims[i].text||b.subsection!==cards[idx].claims[i].subsection)){el("status").textContent="Correct the factual issue or defer.";return}
+ pause();row.decision=decision;dirty=true;count();el("status").textContent="Recorded locally. Use Save decisions to export.";
+};
+el("export").onclick=()=>{
+ pause();const decisions=rows.filter(r=>r.decision);if(!decisions.length){el("status").textContent="Record at least one decision first.";return}
+ const link=document.createElement("a");
+ link.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,decisions})],{type:"application/json"}));link.download="editorial-decisions.json";link.click();
+ setTimeout(()=>URL.revokeObjectURL(link.href),1000);dirty=false;
+ el("status").textContent="Exported "+decisions.length+" decisions. Unrecorded changes are excluded.";
+};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true}};
+show(0);
+</script></html>

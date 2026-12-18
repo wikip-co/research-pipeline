@@ -16,27 +16,33 @@ EFFECT = re.compile(
 )
 
 
+DISCUSSION = re.compile(r"(?:^|#{1,6}\s+|[.!?]\s+)(?:\d+\.?\s+)?Discussion\b",re.I)
+PRIOR = re.compile(r"\b(?:prior|previous|earlier|other)\s+(?:research|work|studies|trials|experiments|reports)\b",re.I)
+CURRENT = re.compile(r"\b(?:we|our|ours|this study|current study|present study)\b",re.I)
+
+
 def passages(body):
-    """Only consider self-contained cited sentences from the introduction."""
-    body = re.split(r"#{1,6}\s+(?:References|Bibliography)\b", body, maxsplit=1, flags=re.I)[0]
-    heading = SECTION.search(body[:16000])
-    if not heading:
-        return []
-    section = END.split(body[heading.end() : heading.end() + 14000], 1)[0]
-    return [
-        q
-        for q in re.split(r"(?<!et al\.)(?<=[.!?)\]])\s+(?=[A-Z])", section.strip())
-        if 40 <= len(q) <= 640 and MARKER.search(q) and EFFECT.search(q)
-    ]
+    """Cited discussion material must explicitly describe earlier work."""
+    body = re.split(r"(?:#{1,6}\s+|[.!?]\s+)(?:References|Bibliography)\b", body, maxsplit=1, flags=re.I)[0]
+    found = []
+    for discussion, heading in ((False,SECTION.search(body[:16000])),(True,DISCUSSION.search(body))):
+        if not heading:
+            continue
+        section = END.split(body[heading.end():heading.end()+14000],1)[0]
+        for q in re.split(r"(?<!et al\.)(?<=[.!?)\]])\s+(?=[A-Z])",section.strip()):
+            if (40 <= len(q) <= 640 and MARKER.search(q) and EFFECT.search(q)
+                    and not CURRENT.search(q) and (not discussion or PRIOR.search(q))):
+                found.append(q)
+    return list(dict.fromkeys(found))
+
+
+def choices_for(body, candidates):
+    return [(page, q) for q in passages(body) for page in candidates
+            if len(page["title"]) >= 3 and re.search(rf"(?<!\w){re.escape(page['title'])}(?!\w)",q,re.I)]
 
 
 def propose(packet, candidates, complete):
-    choices = []
-    for quote in passages(packet["body_markdown"]):
-        for page in candidates:
-            name = page["title"]
-            if len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", quote, re.I):
-                choices.append((page, quote))
+    choices = choices_for(packet["body_markdown"], candidates)
     if packet["coverage"] != "full" or not choices:
         raise Review("scope_review")
     choices = choices[:12]
