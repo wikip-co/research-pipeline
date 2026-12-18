@@ -257,3 +257,25 @@ class Cache(unittest.TestCase):
             ):
                 _, hit = related.document_vectors(encoder, docs, key, cache)
                 self.assertFalse(hit)
+
+
+class Rates(unittest.TestCase):
+    def test_response_threshold_is_not_mean_change(self):
+        quote = "In one arm, 88.9% of participants in the group experienced a 30% reduction in the endpoint."
+        self.assertTrue(
+            anchors.response_rate_preserved(
+                quote, "The proportion reaching a 30% reduction differed across arms."
+            )
+        )
+        for text in (
+            "The intervention caused a greater reduction.",
+            "Participants had a mean 30% reduction.",
+            "A greater proportion improved.",
+            "More patients had a 130% reduction.",
+        ):
+            self.assertFalse(anchors.response_rate_preserved(quote, text))
+        self.assertTrue(
+            anchors.response_rate_preserved(
+                "A reduction of 30% was observed.", "The endpoint fell."
+            )
+        )

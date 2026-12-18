@@ -271,6 +271,8 @@ def compose(packet, candidate, records, response):
             r"\b(?:no|not|unchanged|similar|didn't|nonsignificant|non-significant)\b", line["text"], re.I
         ):
             raise Review("null_direction")
+        if not anchors.response_rate_preserved(record["source"]["quote"],line["text"]):
+            raise Review("response_rate_review")
         if record.get("paired_contrast"):
             subgroup = re.search(r"\bsubgroup\b",record["source"]["quote"],re.I)
             pattern = r"\bsubgroup\b" if subgroup else r"\bhigh(?:er)?[- ]dose\b"
@@ -438,6 +440,15 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
             "Use the general cell type or animal species instead. Do not give a number from the study title. "
             "Keep numbers essential to the intervention or endpoint name only when quoted."
         )
+    if any(re.search(r"\b(?:from|versus|compared (?:with|to)) baseline\b", r["source"]["quote"], re.I)
+           for r in records):
+        instructions += (" A change from baseline within an arm is not a between-group result. "
+                         "State the comparison explicitly. Mention placebo as a comparator for an "
+                         "endpoint only when that endpoint's exact result quotation compares the arms.")
+    if any(not anchors.response_rate_preserved(r["source"]["quote"],"") for r in records):
+        instructions += (" Preserve the proportion reaching a response threshold. State the exact percentage "
+                         "threshold even in qualitative revisions. Never substitute average change for a "
+                         "response rate or infer a comparison direction without both groups.")
     response = complete(
         instructions,
         dict(
@@ -454,7 +465,7 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
     try:
         plan = compose(packet, candidate, records, response)
     except Review as exc:
-        if correction or str(exc) not in {"missing_outcome","null_direction","contrast_review","markup_review"}:
+        if correction or str(exc) not in {"missing_outcome","null_direction","contrast_review","markup_review","response_rate_review"}:
             raise
         record("composition_error", {"reason": str(exc)})
         return write(packet, candidate, records, complete, record, policy, {"errors":[str(exc)]})
