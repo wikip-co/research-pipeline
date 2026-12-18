@@ -6,10 +6,14 @@ import json
 import math
 import os
 import subprocess
+import sys
 from copy import deepcopy
 from pathlib import Path
 
 import editorial
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from review import manifest
 
 FIELDS = ("subsection", "text")
 
@@ -44,7 +48,9 @@ def card(folder, repo):
     if data["kind"] == "candidate":
         target = plan["target_path"]
         if (
-            review["target"] != target
+            not data["diff"]
+            or review != manifest(packet, plan, review["base"], data["diff"])
+            or review["target"] != target
             or review["archive_sha256"] != packet["archive_sha256"]
             or not any(c["path"] == target for c in load(folder, "candidates"))
         ):

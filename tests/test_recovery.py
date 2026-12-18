@@ -200,3 +200,26 @@ class Desk(unittest.TestCase):
             )
             self.assertEqual(retrieval.lexical("pain", ["birds", "pain"]), [1, 0])
             self.assertEqual(retrieval.fuse([0, 1], [0, 1]), [0, 1])
+
+
+class Pairs(unittest.TestCase):
+    def test_no_double_counting_or_changing_captures(self):
+        from compare_drafts import compare, exact
+
+        old = [
+            dict(case=0, outcome="scope_review", digest="original", coverage="full"),
+            dict(case=1, outcome="partial_source"),
+        ]
+        revised = [dict(old[0], outcome="candidate", additional=["candidate"]), old[1]]
+        result = compare(old, revised, 2)
+        self.assertEqual((result["gained"], result["articles_with_candidate"]), (1, 1))
+        self.assertEqual(result["additional"]["candidate"], 1)
+        self.assertEqual(exact(5, 0), 0.0625)
+        for invalid in (
+            [revised[0]],
+            [revised[1]] * 2,
+            [dict(revised[0], digest="other"), old[1]],
+            [dict(revised[0], outcome="timeout"), old[1]],
+        ):
+            with self.assertRaises(ValueError):
+                compare(old, invalid, 2)
