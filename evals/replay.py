@@ -8,7 +8,7 @@ import subprocess
 import time
 
 
-def attempt(packet, directory, mode, clef, *, timeout=650):
+def attempt(packet, directory, mode, clef, *, timeout=650, background_target=None):
     directory.mkdir(mode=0o700)
     env = dict(os.environ, RESEARCH_ARTICLE_DIR=str(directory),
                RESEARCH_CLEF_MODE=clef, RESEARCH_FOCUSED_EXCERPTS=str(int(mode == "focused")))
@@ -16,6 +16,11 @@ def attempt(packet, directory, mode, clef, *, timeout=650):
         env["RESEARCH_DRAFT_MODE"] = "evidence"
     for key in ("RESEARCH_REPLAY_PLAN", "RESEARCH_PUBLISH_RECEIPT", "RESEARCH_INPUT_TITLE", "RESEARCH_INPUT_DOI"):
         env.pop(key, None)
+    env.pop("RESEARCH_BACKGROUND_TARGET", None)
+    if background_target:
+        if mode != "evidence":
+            raise ValueError("Secondary targets require evidence mode")
+        env["RESEARCH_BACKGROUND_TARGET"] = background_target
     if mode == "fixed":
         plan = packet.with_name("plan.json")
         if not plan.is_file():
@@ -25,7 +30,7 @@ def attempt(packet, directory, mode, clef, *, timeout=650):
     start = time.monotonic()
     record = {}
     try:
-        proc = subprocess.run([str(runner), "--replay", str(packet)], capture_output=True, text=True,
+        proc = subprocess.run([str(runner), *(["--background"] if background_target else []), "--replay", str(packet)], capture_output=True, text=True,
                               env=env, timeout=timeout)
         (directory / "stdout.json").write_text(proc.stdout)
         (directory / "stderr.log").write_text(proc.stderr)
