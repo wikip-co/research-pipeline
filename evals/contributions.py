@@ -57,12 +57,37 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def run(source, root, *, extra=2, clef="required", recover=False):
+def held_selection(source, previous):
+    """Require a completed dry hold with the same verified bytes and a saved selection."""
+    original = read(source)
+    packet = read(previous / "packet.json")
+    receipt = read(previous / "stdout.json")["result"]
+    checked = read(previous / "verify.json")["result"]
+    trace = read(previous / "trace.json")
+    reason = receipt.get("disposition")
+    if (reason not in RETRY or receipt.get("action") != "skip"
+            or receipt.get("published") is not False or receipt.get("pr_url")
+            or (previous / "review.json").exists()
+            or not (previous / "selection.json").is_file()
+            or not trace or trace[0].get("mode") != "draft"
+            or trace[-1].get("step") != "hold" or trace[-1].get("reason") != reason
+            or any(item.get("step") == "alternate_selection" for item in trace)
+            or any(not original.get(k) or original[k] != packet.get(k)
+                   for k in ("archive_sha256", "title", "doi", "url"))
+            or checked.get("sha256") != original["archive_sha256"]):
+        raise ValueError("Not an eligible matching primary hold")
+    return reason
+
+
+def run(source, root, *, extra=2, clef="required", recover=False, previous=None):
     if not 0 <= extra <= 3:
         raise ValueError("Up to three extra targets")
+    if previous and (not recover or clef != "required"):
+        raise ValueError("Existing holds require explicit recovery and full support checks")
+    reason = held_selection(source, previous) if previous else None
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     root.mkdir(mode=0o700)
-    first = root / "primary"
+    first = previous or root / "primary"
     rows = []
     seen = set()
     with (root / "results.jsonl").open("x") as log:
@@ -95,14 +120,14 @@ def run(source, root, *, extra=2, clef="required", recover=False):
             print(json.dumps(result), file=log, flush=True)
             return result
 
-        primary = process(first)
+        primary = {"outcome": reason} if previous else process(first)
         if (
             recover
             and primary["outcome"] in RETRY
             and (first / "selection.json").exists()
         ):
             alternative = process(root / "recovery", retry=True)
-            if alternative["outcome"] in STOP:
+            if alternative["outcome"] in STOP or alternative.get("exit", 0):
                 return rows
         if (
             extra
@@ -128,6 +153,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packet", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--from-hold", type=Path, help="Reuse a matching completed primary hold without rerunning it")
     parser.add_argument("--extra", type=int, default=2, choices=range(4))
     parser.add_argument(
         "--recover",
@@ -135,7 +161,7 @@ if __name__ == "__main__":
         help="Try an alternate selection once on eligible held primary drafts",
     )
     args = parser.parse_args()
-    rows = run(args.packet, args.out, extra=args.extra, recover=args.recover)
+    rows = run(args.packet, args.out, extra=args.extra, recover=args.recover, previous=args.from_hold)
     print(
         json.dumps(
             dict(

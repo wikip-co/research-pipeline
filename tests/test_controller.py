@@ -224,3 +224,32 @@ class Access(unittest.TestCase):
                 patch.object(self.job, "fit", return_value=0.3) as fit, self.assertRaisesRegex(c.Hold,"scope_review"):
             self.job.run()
         self.assertEqual(fit.call_args.args[0], "review_scope")
+
+
+class AbstractRecovery(unittest.TestCase):
+    def test_only_partial_abstract_with_an_independent_alert(self):
+        for reason in ("ok", "identity_review", "retraction", "conflict", "no_title"):
+            with self.subTest(reason=reason),tempfile.TemporaryDirectory() as root:
+                a = dict(title="Trial of ingredient",doi="10.1234/test",abstract="Preview",body_markdown="Partial")
+                result = dict(title=a["title"],doi=a["doi"],abstract="Registered outcome. "*24,retrieval_backend="europe_pmc")
+                if reason=="retraction":
+                    result["publication_types"]=["Retracted Publication"]
+                elif reason=="conflict":
+                    result["doi"]="10.1234/other"
+                with patch.dict(os.environ,dict(RESEARCH_WIKI_REPO=root,RESEARCH_WIKI_DOMAIN="Demo",
+                        RESEARCH_ARTICLE_DIR=root,SOURCE_ARCHIVE_DIR=root,RESEARCH_INPUT_DOI=a["doi"],
+                        RESEARCH_INPUT_TITLE="" if reason=="no_title" else a["title"])):
+                    j=c.Job("draft","https://example.org/article")
+                    with patch.object(j,"call",return_value=result) as registry, \
+                         patch.object(j,"fit",return_value=.04), \
+                         patch.object(j,"capture",side_effect=c.Hold("identity_review" if reason=="identity_review" else "capture_failed")), \
+                         patch.object(j,"verify_archive",return_value=("body",{"coverage":"abstract"})):
+                        if reason=="ok":
+                            self.assertEqual(j.acquire(a)[2]["coverage"],"abstract")
+                            self.assertNotIn("body_markdown",a)
+                            self.assertTrue(j.scope_pending)
+                        else:
+                            with self.assertRaisesRegex(c.Hold,{"no_title":"partial_source","conflict":"identity_review"}.get(reason,reason)):
+                                j.acquire(a)
+                        if reason in {"identity_review","no_title"}:
+                            registry.assert_not_called()

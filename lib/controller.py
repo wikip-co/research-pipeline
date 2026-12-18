@@ -413,7 +413,7 @@ class Job:
                     raise
                 self.trace.append(dict(step="cache_miss", reason=str(exc)))
         try:
-            if article.get("retrieval_backend") == "crossref":
+            if article.get("retrieval_backend") in {"crossref", "europe_pmc"}:
                 # Do not navigate to a challenged page again. Try the matching repository copy.
                 raise Hold("capture_failed")
             meta = self.capture(article)
@@ -434,7 +434,31 @@ class Job:
             except Hold as exc:
                 if str(exc) not in {"partial_source", "unusable_archive"}:
                     raise
-        meta = self.snapshot(article, abstract=True)
+        try:
+            meta = self.snapshot(article, abstract=True)
+        except Hold as exc:
+            # Only recover a missing/truncated abstract from an independently anchored alert.
+            # Never use this path for a disputed identity, replay or reviewed publication.
+            doi = os.getenv("RESEARCH_INPUT_DOI", "")
+            title = os.getenv("RESEARCH_INPUT_TITLE", "")
+            if (str(exc) != "partial_source" or self.reviewed or self.mode != "draft"
+                    or not title or not doi or doi.casefold() != article["doi"].casefold()
+                    or (self.root / "registry.json").exists()
+                    or article.get("retrieval_backend") in {"crossref", "europe_pmc"}):
+                raise
+            self.trace.append(dict(step="registry_fallback", reason="partial_source"))
+            recovered = self.call("registry", "scholar-scraper", "registry-abstract",
+                                  "--doi=" + doi, "--title=" + title, "--url=" + self.url)
+            check_source(recovered)
+            if (recovered.get("doi", "").casefold() != doi.casefold()
+                    or recovered.get("retrieval_backend") not in {"crossref", "europe_pmc"}):
+                raise Hold("identity_review")
+            meta = self.snapshot(recovered, abstract=True)
+            # Use only the independently verified metadata and abstract. Do not splice source text.
+            article.clear()
+            article.update(recovered)
+            score = self.fit("registry_scope", article["title"] + "\n" + article["abstract"])
+            self.scope_pending = score is not None and score < .5
         return meta, *self.verify_archive(article, meta, "_abstract")
 
     def open_archive(self, article, original):

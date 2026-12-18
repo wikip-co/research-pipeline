@@ -339,3 +339,29 @@ class Retry(unittest.TestCase):
             contributions.attempt(
                 Path("missing"), Path(d) / "run", "fixed", "off", recovery=True
             )
+
+
+class ExistingHold(unittest.TestCase):
+    def test_reuse_first_result_only_if_bound_to_current_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base=Path(temp)
+            source=base/"input.json"
+            first=base/"first"
+            first.mkdir()
+            reason="validation_review"
+            packet=dict(doi="10.123/test",title="Test",url="https://example.org",archive_sha256="sample")
+            source.write_text(json.dumps(packet))
+            for name,value in dict(packet=packet,verify=dict(result=dict(sha256="sample")),
+                  stdout=dict(result=dict(action="skip",disposition=reason,published=False)),
+                  selection={},trace=[dict(mode="draft"),dict(step="hold",reason=reason)]).items():
+                (first/(name+".json")).write_text(json.dumps(value))
+            with patch.object(contributions,"attempt",return_value=dict(outcome="evidence_review",exit=0)) as attempt:
+                contributions.run(source,base/"retry",recover=True,previous=first,extra=0)
+                attempt.assert_called_once()
+                self.assertTrue(attempt.call_args.kwargs["recovery"])
+                source.write_text(json.dumps(dict(packet,doi="10.123/new")))
+                with self.assertRaises(ValueError):
+                    contributions.run(source,base/"mismatch",recover=True,previous=first)
+                with self.assertRaises(ValueError):
+                    contributions.run(source,base/"off",recover=True,previous=first,clef="off")
+                attempt.assert_called_once()

@@ -99,3 +99,15 @@ The repaired direct PDF route recovered one additional full text. That paper and
 An archive may now be a matching full capture, locally saved browser text or a separate hashed abstract. In the last case only that abstract supplies evidence. An evidence-first draft can retry once with a qualitative description, preserving the original result passages. Abstract and limited summaries disclose their coverage in the rendered citation. Recheck the exact draft before publication. Coverage, model scores and a successful build do not establish a claim's accuracy.
 
 A subsequent end-to-end replay of the four formatting cases produced two candidates and two support holds. The original heading failure no longer appeared. The rodent review preserved both a primary and null outcome. The other candidate attached a general explanation of heterogeneity to a specific subgroup, which still warrants an edit. With overlapping development replays counted only once per paper, the seven distinct candidates split into five provisionally usable summaries and two needing changes. This is an editorial breakdown of selected candidates, not a production acceptance rate.
+
+## Targeted recovery
+
+For a completed eligible validation hold in a private intake folder, pass the original verified packet and the saved primary attempt. The output must be a new folder.
+
+```bash
+python3 evals/contributions.py "$CASE/input.json" "$NEW_DIR" --recover --from-hold "$CASE/trial" --extra 0
+```
+
+This mode validates the saved disposition, archive hash and article identity before trying a single alternate selection. It requires Clef. It cannot retry a candidate, another alternate, a source identity failure or a changed packet. Review any new result separately. Without `--from-hold`, the tool still generates a fresh primary proposal.
+
+When a dry run has exhausted full-text options and the available abstract is incomplete, a known alert DOI and title can support one additional registry lookup. A unique MED record can supply missing text if Crossref has independently confirmed the journal article. Source conflicts still require review. The replacement abstract goes through normal archive, scope, citation and evidence checks.
