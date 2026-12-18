@@ -465,6 +465,10 @@ class Job:
         return body, verification
 
     def run(self, replay=None):
+        if findings.recovery_profile():
+            if self.mode != "draft" or not replay or self.reviewed or os.getenv("RESEARCH_REPLAY_PLAN"):
+                raise Hold("recovery_requires_replay")
+            self.trace.append(dict(step="alternate_selection"))
         if replay:
             if self.mode != "draft":
                 raise ValueError("Replay is dry-run only")
