@@ -68,7 +68,21 @@ def capture(row, folder):
     return result
 
 
-def pipeline(rows, root, pool, *, clef):
+def extract(folder):
+    """Verify the captured packet again and retain only private suggestions."""
+    from section_batch import measure
+
+    work = folder / "sections"
+    work.mkdir(mode=0o700)
+    try:
+        score = measure(folder)
+    except Hold as error:
+        score = dict(outcome=str(error))
+    save(work / "metrics.json", score)
+    return score
+
+
+def pipeline(rows, root, pool, *, clef, sections=False):
     """One capture may overlap one draft. Only verified packets reach the serial draft worker."""
 
     def submit(row):
@@ -84,7 +98,10 @@ def pipeline(rows, root, pool, *, clef):
         current = submit(following) if following is not None else None
         if result["outcome"] in {"full", "abstract"}:
             result["coverage"] = result["outcome"]
-            result.update(attempt(folder / "input.json", folder / "trial", "evidence", clef))
+            if sections:
+                result.update(extract(folder))
+            else:
+                result.update(attempt(folder / "input.json", folder / "trial", "evidence", clef))
         yield result
 
 
@@ -115,7 +132,14 @@ def main():
         "--triage", action="store_true", help="Reorder short windows with an already running Clef"
     )
     parser.add_argument("--clef", choices=["off", "required", "auto"], default="auto")
+    parser.add_argument(
+        "--sections", action="store_true", help="Extract private statement samples instead of article drafts"
+    )
     args = parser.parse_args()
+    if args.sections:
+        if args.clef == "required" and not args.triage:
+            parser.error("Section samples do not run claim support. Use --clef off or request title triage.")
+        os.environ["RESEARCH_CLEF_MODE"] = "off"
     raw = args.snapshot.read_bytes()
     rows = snapshot(raw)
     for key in ("RESEARCH_WIKI_REPO", "RESEARCH_WIKI_DOMAIN", "RESEARCH_POLICY_FILE"):
@@ -125,7 +149,7 @@ def main():
     root.mkdir(mode=0o700)
     save(
         root / "manifest.json",
-        dict(sha256=hashlib.sha256(raw).hexdigest(), count=len(rows), clef=args.clef, triage=args.triage),
+        dict(sha256=hashlib.sha256(raw).hexdigest(), count=len(rows), clef=args.clef, triage=args.triage, sections=args.sections),
     )
     log = []
     ordered = stream(rows, log, limit=100) if args.triage else rows
@@ -134,7 +158,7 @@ def main():
             ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool,
             (root / "results.jsonl").open("x") as out,
         ):
-            for result in pipeline(ordered, root, pool, clef=args.clef):
+            for result in pipeline(ordered, root, pool, clef=args.clef, sections=args.sections):
                 print(json.dumps(result), file=out, flush=True)
                 if result.get("exit", 0) or result["outcome"] in {
                     "timeout",

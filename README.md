@@ -179,3 +179,14 @@ Use `python3 evals/statements.py "$DRAFT_FOLDER"` with the local Qwen service re
 The extractor reads structured and unstructured abstracts, conclusions, introductions, discussions, limitations and selected results. Each section has a separate character budget. Plain text is the fallback for an unrecognized layout. Separate section passes allow multiple subjects in one paper. A ranking pass can suggest highlights. It cannot approve a statement or drop the remaining suggestions. The output contains the draft digest, source hash and normalized character offsets. Citation markers are evidence from the paper, never fabricated bibliography entries.
 
 Statement suggestions are separate from the original, bounded publisher plan. The editor must check interpretation, context and destination. A matching span establishes where the quote came from. It does not establish that the model's interpretation is correct. Source text can be incomplete or out of order, especially in multi-column PDFs.
+
+### Capture directly into private statement review
+
+From a configured local research environment with Qwen running, supply a JSON array of one to 200 distinct records with `title`, `doi` and a public HTTPS `url`. Use a fresh private output directory.
+
+```bash
+umask 077
+python3 evals/intake.py "$SNAPSHOT" "$RUN" --sections --clef off
+```
+
+One worker may retrieve the next paper during extraction. The serial worker verifies the archived packet, preserves evidence spans, and records per-case metrics under `caseNNN/sections/`. Optional `--triage` uses an already running Clef for title ordering. Section mode skips article drafting and claim approval. Review selected `suggestions.json` files through the sibling dashboard's `samples.py`. Capture holds and empty cases remain visible in `results.jsonl`. This mode never submits a PR or marks an alert processed.

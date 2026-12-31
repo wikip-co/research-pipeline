@@ -424,22 +424,41 @@ def extract_block(section, group, title, complete):
         yield group, item
 
 
+def page_terms():
+    """Optional ordering signal. Missing pages never exclude a new substance."""
+    root = os.getenv("RESEARCH_WIKI_REPO")
+    if not root:
+        return None
+    names = {
+        re.sub(r"^what (?:is|are) ", "", path.stem.casefold().replace("-", " "))
+        for path in (Path(root) / "Natural Healing").rglob("*.md")
+        if not path.is_symlink() and len(path.stem) >= 4
+    }
+    if not names:
+        return None
+    return re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b")
+
+
 def focus(items, limit=25):
-    """First show the thesis and a range of substances. Keep every suggestion."""
+    """Prefer established subjects while keeping space for related compounds."""
     chosen = [i for i, row in enumerate(items) if row.get("highlight")]
     if len(chosen) <= limit:
         return
-    # Insertion order already favors conclusions and introductions. Reserve
-    # places for distinct subjects, then fill from the original short list.
-    selected = []
-    subjects = set()
+    terms = page_terms()
+    subjects = {
+        i: re.sub(r"[‐‑–\s-]+", " ", items[i]["subject"].strip().casefold())
+        for i in chosen
+    }
+    known = [i for i in chosen if terms and terms.search(subjects[i])]
+    # Reserve room for the thesis, recognizable items, and distinct subjects
+    # with no page yet. Avoid filling a long review with unrelated terminology.
+    selected = chosen[:1] + known[: limit // 2]
+    seen = {subjects[i] for i in selected}
     for i in chosen:
-        row = items[i]
-        subject = row["subject"].strip().casefold()
-        if not selected or (subject not in subjects and len(subjects) < limit // 2):
+        if subjects[i] not in seen and len(seen) < limit // 2:
             selected.append(i)
-            subjects.add(subject)
-    ranked = list(dict.fromkeys(selected + chosen))[:limit]
+            seen.add(subjects[i])
+    ranked = set(list(dict.fromkeys(selected + known + chosen))[:limit])
     for i in chosen:
         items[i]["highlight"] = i in ranked
 

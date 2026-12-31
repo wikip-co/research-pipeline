@@ -253,3 +253,22 @@ References
         abstract = pkt["body_markdown"][sections[0][1] : sections[0][2]]
         self.assertIn("inconclusive", abstract)
         self.assertNotIn("Discover", abstract)
+
+    def test_focus_recovers_established_compounds_late_in_a_long_review(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as root, patch.dict(
+            os.environ, RESEARCH_WIKI_REPO=root
+        ):
+            pages = Path(root) / "Natural Healing"
+            pages.mkdir()
+            (pages / "omega-3-fatty-acids.md").touch()
+            rows = [dict(subject="Trial terminology", highlight=True) for _ in range(50)]
+            rows[0]["subject"] = "New compound"
+            rows[-2]["subject"] = "Omega‐3 fatty acids and probiotics"
+            rows[-1]["subject"] = "Omega-3 fatty acids"
+            st.focus(rows)
+            self.assertEqual(sum(r["highlight"] for r in rows), 25)
+            self.assertTrue(all(rows[i]["highlight"] for i in (0, -1, -2)))
