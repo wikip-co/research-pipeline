@@ -291,3 +291,12 @@ References
             cited = dict(end, kind="Cited background")
             rows = [detail, cited, end]
             self.assertEqual(sorted(rows, key=st.reading_priority), [end, detail, cited])
+
+    def test_keep_compound_group_labels_intact(self):
+        text = "The MD-Lyc and X-MD groups differed from MD alone."
+        row = dict(
+            text=text, section="Discussion", quote=text, markers=[], kind="Finding"
+        )
+        st.polish(dict(items=[row]), "The Mediterranean diet (MD) was studied.")
+        self.assertTrue(row["text"].startswith("The MD-Lyc and X-MD groups"))
+        self.assertIn("diet (MD) alone.", row["text"])

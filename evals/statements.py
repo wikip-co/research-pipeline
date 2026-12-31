@@ -399,7 +399,9 @@ def polish(doc, body):
             ):
                 continue
             row["text"] = re.sub(
-                r"(?<!\w)" + re.escape(short) + r"\b",
+                # A group code like MD-Lyc or a molecular identifier like
+                # ERK-1 is not the standalone abbreviation defined in the paper.
+                r"(?<![\w/‐‑–-])" + re.escape(short) + r"\b(?![/‐‑–-][A-Z0-9])",
                 lambda m: (
                     f"{phrase[0].upper() + phrase[1:] if m.start() == 0 else phrase} ({short})"
                 ),
