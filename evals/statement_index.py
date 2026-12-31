@@ -1,0 +1,245 @@
+"""Disposable private mirror of verified desk choices. No live writes or publication."""
+
+import argparse
+import hashlib
+import json
+import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from paired_statements import verified
+
+
+def pack(obj):
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, allow_nan=False)
+
+
+def fingerprint(obj):
+    return hashlib.sha256(pack(obj).encode()).hexdigest()
+
+
+def read_desk(path):
+    """One read-only snapshot. Verify the referenced packets before accepting any edits."""
+    bundles = []
+    with closing(
+        sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as desk:
+        desk.execute("PRAGMA trusted_schema=OFF")
+        desk.execute("BEGIN")
+        for card, raw in desk.execute("SELECT card,doc FROM extracts ORDER BY card"):
+            if card < 0:
+                row = desk.execute(
+                    "SELECT path,NULL FROM samples WHERE id=?", (-card,)
+                ).fetchone()
+            else:
+                row = desk.execute(
+                    "SELECT path,digest FROM cards WHERE id=?", (card,)
+                ).fetchone()
+            if not row:
+                raise ValueError("Orphaned extract")
+            folder = Path(row[0])
+            doc = json.loads(raw)
+            packet = verified(folder, doc)
+            if card >= 0 and row[1] != doc["digest"]:
+                raise ValueError("Changed card digest")
+            receipt = json.loads((folder / "verify.json").read_bytes())["result"]
+            history = [
+                (v, i, json.loads(data), created)
+                for v, i, data, created in desk.execute(
+                    "SELECT id,ordinal,data,created FROM statement_edits WHERE card=? ORDER BY id",
+                    (card,),
+                )
+            ]
+            bundles.append(
+                (
+                    card,
+                    doc,
+                    packet["title"],
+                    receipt.get("coverage", packet.get("coverage")),
+                    history,
+                )
+            )
+        if (
+            sum(len(b[4]) for b in bundles)
+            != desk.execute("SELECT count(*) FROM statement_edits").fetchone()[0]
+        ):
+            raise ValueError("Orphaned edit")
+    return bundles
+
+
+def initialize(db):
+    db.executescript("""
+    CREATE TABLE IF NOT EXISTS sources(card INTEGER PRIMARY KEY, binding TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS events(version INTEGER PRIMARY KEY,card INTEGER,ordinal INTEGER,fields TEXT,created REAL);
+    CREATE TABLE IF NOT EXISTS items(card INTEGER,ordinal INTEGER,version INTEGER,subject TEXT,topic TEXT,record TEXT,
+        PRIMARY KEY(card,ordinal));
+    CREATE INDEX IF NOT EXISTS by_subject ON items(subject,topic);
+    CREATE INDEX IF NOT EXISTS by_topic ON items(topic);
+    """)
+
+
+def apply(record, version, fields):
+    if fields.get("choice") not in ("keep", "pending", "skip"):
+        raise ValueError("Unknown decision")
+    if not all(
+        isinstance(fields.get(k), str) and fields[k].strip()
+        for k in ("subject", "topic", "text")
+    ):
+        raise ValueError("Missing editorial fields")
+    return (
+        record
+        | {
+            k: fields[k]
+            for k in ("text", "topic", "subject", "kind", "choice")
+            if k in fields
+        }
+        | {"version": version}
+    )
+
+
+def insert(db, record):
+    db.execute(
+        "INSERT OR REPLACE INTO items VALUES(?,?,?,?,?,?)",
+        (
+            record["card"],
+            record["ordinal"],
+            record["version"],
+            record["subject"].strip().casefold(),
+            record["topic"].strip().casefold(),
+            pack(record),
+        ),
+    )
+
+
+def replay(db, bundles):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for card, doc, title, coverage, history in bundles:
+            binding = fingerprint([doc, title, coverage])
+            row = db.execute(
+                "SELECT binding FROM sources WHERE card=?", (card,)
+            ).fetchone()
+            if row and row[0] != binding:
+                raise ValueError("Changed source")
+            if not row:
+                db.execute("INSERT INTO sources VALUES(?,?)", (card, binding))
+                for i, item in enumerate(doc["items"]):
+                    insert(
+                        db,
+                        item
+                        | {
+                            "card": card,
+                            "ordinal": i,
+                            "version": 0,
+                            "choice": "pending",
+                            "digest": doc["digest"],
+                            "doi": doc["doi"],
+                            "sha256": doc["sha256"],
+                            "coverage": coverage,
+                            "title": title,
+                        },
+                    )
+            previous = list(
+                db.execute(
+                    "SELECT version,ordinal,fields,created FROM events WHERE card=? ORDER BY version",
+                    (card,),
+                )
+            )
+            incoming = [(v, i, pack(data), t) for v, i, data, t in history]
+            if previous != incoming[: len(previous)]:
+                raise ValueError("History differs")
+            for v, i, fields, t in incoming[len(previous) :]:
+                old = db.execute(
+                    "SELECT record FROM items WHERE card=? AND ordinal=?", (card, i)
+                ).fetchone()
+                if not old or json.loads(old[0])["version"] >= v:
+                    raise ValueError("Invalid edit")
+                db.execute(
+                    "INSERT INTO events VALUES(?,?,?,?,?)", (v, card, i, fields, t)
+                )
+                insert(db, apply(json.loads(old[0]), v, json.loads(fields)))
+
+
+def save(db, card, ordinal, expected, fields):
+    """Exercise optimistic concurrency on the disposable copy only."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT version,record FROM items WHERE card=? AND ordinal=?",
+            (card, ordinal),
+        ).fetchone()
+        if not row or row[0] != expected:
+            raise ValueError("Stale save")
+        v = db.execute(
+            "INSERT INTO events(card,ordinal,fields,created) VALUES(?,?,?,unixepoch())",
+            (card, ordinal, pack(fields)),
+        ).lastrowid
+        insert(db, apply(json.loads(row[1]), v, fields))
+        return v
+
+
+def records(db, subject=None, topic=None):
+    args = {
+        k: v.strip().casefold()
+        for k, v in (("subject", subject), ("topic", topic))
+        if v is not None
+    }
+    where = " AND ".join(k + "=?" for k in args) or "1"
+    return [
+        json.loads(r[0])
+        for r in db.execute(
+            "SELECT record FROM items WHERE " + where + " ORDER BY card,ordinal",
+            list(args.values()),
+        )
+    ]
+
+
+def outlines(rows, proposals=False):
+    """Use identical evidence in both layouts. Never collapse conflicting statements."""
+    papers, subjects = {}, {}
+    for item in rows:
+        if item["choice"] != "keep" and not (proposals and item["choice"] == "pending"):
+            continue
+        subject = item["subject"].strip().casefold()
+        topic = item["topic"].strip().casefold()
+        papers.setdefault(item["doi"], []).append(item)
+        subjects.setdefault(subject, {}).setdefault(topic, []).append(item)
+    return {"by_paper": papers, "by_subject": subjects}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("desk", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--include-pending", action="store_true", help="Diagnostic outlines only"
+    )
+    args = parser.parse_args()
+    os.umask(0o077)
+    bundles = read_desk(args.desk)
+    args.output.mkdir(mode=0o700)
+    with closing(sqlite3.connect(args.output / "index.db")) as db:
+        initialize(db)
+        replay(db, bundles)
+        first = records(db)
+        replay(db, bundles)
+        if records(db) != first:
+            raise ValueError("Replay changed the index")
+        views = outlines(first, args.include_pending)
+        (args.output / "outlines.json").write_text(pack(views))
+        print(
+            pack(
+                {
+                    "sources": len(bundles),
+                    "suggestions": len(first),
+                    "events": sum(len(b[-1]) for b in bundles),
+                    "papers": len(views["by_paper"]),
+                    "subjects": len(views["by_subject"]),
+                }
+            )
+        )
+
+
+if __name__ == "__main__":
+    main()

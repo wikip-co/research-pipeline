@@ -15,3 +15,11 @@ Confirm DOI, archive hash, coverage, normalized quote and range before judging t
 The page route checks findings in [[lib/findings.py]] and keeps the review binding in [[lib/review.py]]. Compare the exact base and proposed diff before approving any delivery. An edited quote, changed source or changed destination requires a new check.
 
 See [[diagrams|the system views]] and [[lat|the component overview]].
+
+## Run a private comparison
+
+Use [[evals/paired_statements.py#prepare]] on a frozen abstract-only batch. Store the trial files outside Git. The comparison reads the same verified suggestion pool in every arm.
+
+Supply blind.json, the ordered scores from section_batch, batch/caseNNN/sections and anchors.json. Select reference spans before inspecting the ranked output. Each string case number maps to a list of distinct zero-based positions in the collected abstract sentences. Start the local Clef service separately. Run `python3 evals/paired_statements.py "$RUN" "$RATINGS"` with a new destination. Keep the answer key separate from the reviewer.
+
+[[evals/statement_index.py#read_desk]] reads a consistent copy of the private desk with the original verified packets still available. Run `python3 evals/statement_index.py "$COPY" "$MIRROR"` to replay the history twice. Use a new private directory. The default outlines contain only current keeps. A diagnostic run with pending statements must remain separate from the editor sample.
