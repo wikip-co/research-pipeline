@@ -4,7 +4,7 @@ The controller checks the source before drafting. The evaluation extractor and e
 
 [Source entry point](../../lib/controller.py) · [Research atlas](https://agent.wikip.co/research-controller-and-repository-atlas/) · Reviewed December 31, 2026
 
-[Architecture](#architecture) · [Flowchart](#flowchart) · [State machine](#state-machine) · [CLI architecture](#cli-architecture) · [Module map](#module-map) · [Checked statechart](#checked-statechart)
+[Architecture](#architecture) · [Flowchart](#flowchart) · [State machine](#state-machine) · [CLI architecture](#cli-architecture) · [Module map](#module-map) · [Checked statechart](#checked-statechart) · [Private statement extraction](#private-statement-extraction)
 
 ## Architecture
 
@@ -17,6 +17,14 @@ The controller checks the source before drafting. The evaluation extractor and e
 [![research-pipeline — Decisions in a single operation](flow.png)](flow.svg)
 
 [Open SVG](flow.svg) · [Editable source](flow.mmd)
+
+## Private statement extraction
+
+Follow a [batch capture](../../evals/section_batch.py) into the [section extractor](../../evals/statements.py). Only a verified abstract with no surviving suggestions can offer one source lead. The closing sentence must name an item from the title and meet the wording checks. A matched quote establishes where the wording came from. Check that the proposed sentence still says what the source says.
+
+[![Private statement extraction](sections.png)](sections.svg)
+
+[Open SVG](sections.svg) · [Editable source](sections.mmd)
 
 ## State machine
 

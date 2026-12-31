@@ -1,0 +1,23 @@
+flowchart TB
+    a(["Captured DOI record"]) --> v{"Source, digest and<br/>coverage verified?"}
+    v -->|No| h(["Record a hold reason"])
+    v -->|Yes| s["Find headings and budget passages<br/>by section, including cited background"]
+    s --> r["Ask Qwen for standalone statements<br/>and source sentence IDs"]
+    r --> d["Drop invalid bindings and duplicates<br/>Check phrasing and abbreviations"]
+    d --> e{"Any suggestions?"}
+    e -->|No| f{"Abstract only and an eligible<br/>closing sentence naming the item?"}
+    f -->|Yes| t["Mark one source sentence<br/>for editorial review"]
+    f -->|No| n(["Record empty result"])
+    e -->|Yes| x["Rank by topic and section<br/>Limit highlights to 25"]
+    t --> x
+    x --> q{"Every quote matches<br/>its offsets?"}
+    q -->|No| l(["Hold for mismatched text"])
+    q -->|Yes| y(["Save all suggestions privately<br/>Flag suspect expansions outside highlights"])
+    classDef ok fill:#d5f6e6,stroke:#17835e,color:#104f42
+    classDef issue fill:#ffe7d8,stroke:#c95628,color:#81330a
+    classDef check fill:#e4efff,stroke:#476fba,color:#103568
+    classDef step fill:#f3f6fa,stroke:#7086a1,color:#19334d
+    class v,e,f,q check
+    class h,n,l issue
+    class y,t ok
+    class a,s,r,d,x step
