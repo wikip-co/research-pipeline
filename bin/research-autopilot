@@ -202,6 +202,13 @@ ensure_local_llm() {
     return 1
   fi
   if command -v systemctl >/dev/null && systemctl --user list-unit-files "$LLM_SERVICE" >/dev/null 2>&1; then
+    for other in medgemma-llm inkling-llm glimmer-llm; do
+      case "$(systemctl --user is-active "$other.service" 2>/dev/null || true)" in
+        active|activating|deactivating|reloading)
+          echo "Leaving $other alone. Cannot start $LLM_SERVICE." >&2
+          return 1 ;;
+      esac
+    done
     echo "Starting $LLM_SERVICE..."
     systemctl --user start "$LLM_SERVICE"
     local i
@@ -342,7 +349,7 @@ elif [[ "${RESEARCH_TRIAGE_BACKEND:-off}" != off && "$TOTAL_FETCHED" != 0 ]]; th
   if [[ "${RESEARCH_TRIAGE_BACKEND}" == nemotron && "${RESEARCH_TRIAGE_START:-0}" == 1 &&
         "$ENSURE_LLM" == 1 && "$PRINT_PLAN_ONLY" == 0 ]]; then
     busy=0
-    for service in research-llm clef2-llm clef2-backbone inkling-llm medgemma-llm nemotron-decision; do
+    for service in research-llm clef2-llm clef2-backbone inkling-llm medgemma-llm glimmer-llm nemotron-decision; do
       case "$(systemctl --user is-active "$service.service" 2>/dev/null || true)" in
         inactive|failed) ;;
         *) busy=1 ;;
@@ -377,7 +384,7 @@ if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
   fi
   ensure_local_llm
   if [[ "${RESEARCH_CLEF_START:-0}" == 1 && "${RESEARCH_CLEF_MODE:-auto}" != off && "$ENSURE_LLM" == 1 ]]; then
-    if systemctl --user is-active --quiet medgemma-llm.service inkling-llm.service; then
+    if systemctl --user is-active --quiet medgemma-llm.service inkling-llm.service glimmer-llm.service; then
       echo "Clef startup would displace an active service. Leaving services alone." >&2
       [[ "${RESEARCH_CLEF_MODE:-auto}" != required ]] || exit 1
     else
