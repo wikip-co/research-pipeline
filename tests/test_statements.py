@@ -272,3 +272,14 @@ References
             st.focus(rows)
             self.assertEqual(sum(r["highlight"] for r in rows), 25)
             self.assertTrue(all(rows[i]["highlight"] for i in (0, -1, -2)))
+
+    def test_pdf_end_matter_does_not_extend_a_conclusion(self):
+        for heading in ("Abbreviations", "Supplementary information"):
+            raw = (
+                "Conclusion\nThe extract had no measurable effect in this model.\n"
+                + heading
+                + "\nMore than twenty-four characters of unrelated metadata."
+            )
+            rows = list(st.collect(raw, packet(raw)))
+            self.assertEqual(len(rows), 1)
+            self.assertTrue(rows[0]["quote"].endswith("model."))

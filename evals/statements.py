@@ -21,7 +21,7 @@ HEADING = re.compile(
     r"results and discussion|results|findings|discussion(?: and conclusions?)?|"
     r"conclusions?(?: and perspectives)?|limitations|keywords?|key words|"
     r"references|bibliography|acknowledg(?:e)?ments?|declarations|funding|"
-    r"author contributions|data availability|conflict of interest|supplementary material|explore related subjects|© [12]\d{3})"
+    r"author contributions|data availability|conflict of interest|abbreviations|supplementary (?:material|information)|explore related subjects|© [12]\d{3})"
     r"[ *.\t:]*(?=$|#|[A-Z][a-z]|[A-Z]\b)"
 )
 # Only recognize inline headings in structured abstracts or administrative text.
