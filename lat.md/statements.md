@@ -6,7 +6,7 @@ The private batch path in [[evals/section_batch.py#measure]] checks every quote 
 
 When the verified abstract yields no statements, [[evals/statements.py#abstract_lead]] may offer one source sentence. The title and closing sentence must identify a known item. An enzyme bearing its name is insufficient.
 
-Run [[tests/test_statements.py#Statements]] after changing the subject or sentence rules. Compare [the experiment ledger](https://wikip-co.github.io/wikip-research-project/experiments/) with the new run.
+Run [[tests/test_statements.py#Statements]] after changing the subject or sentence rules. Compare [the experiment ledger](https://wikip-co.github.io/wikip-research-project/experiments/experiments/) with the new run.
 
 ## Reading priority
 
