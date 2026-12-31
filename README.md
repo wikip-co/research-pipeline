@@ -1,5 +1,7 @@
 # research-pipeline
 
+[Component guide](lat.md/lat.md) · [Research handbook](https://wikip-co.github.io/wikip-research-project/)
+
 [Architecture, commands, modules and behavior diagrams](docs/diagrams/README.md)
 
 Reproducible workspace bootstrap, configuration templates, and local agent runners (`research-test`, `research-autopilot`) for the standalone `wikip-co` scholarly research toolchain.
