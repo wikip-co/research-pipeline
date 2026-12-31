@@ -283,3 +283,11 @@ References
             rows = list(st.collect(raw, packet(raw)))
             self.assertEqual(len(rows), 1)
             self.assertTrue(rows[0]["quote"].endswith("model."))
+
+    def test_abstract_takeaway_precedes_detail_even_with_same_kind(self):
+        for cue in ("Conclusion", "Taken together,", "These findings suggest"):
+            detail = dict(section="Abstract", kind="Authors' interpretation", quote="The assay measured a marker.")
+            end = dict(detail, quote=cue + " the mechanism remains uncertain.")
+            cited = dict(end, kind="Cited background")
+            rows = [detail, cited, end]
+            self.assertEqual(sorted(rows, key=st.reading_priority), [end, detail, cited])

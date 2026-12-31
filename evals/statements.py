@@ -359,6 +359,33 @@ def direct(text):
     return clause[0].upper() + clause[1:]
 
 
+ABSTRACT_SUMMARY = re.compile(
+    r"^(?:conclusions?|interpretation|in (?:summary|conclusion)|taken together|"
+    r"collectively|overall|these (?:findings|results|data) (?:suggest|show|support|indicate))\b",
+    re.IGNORECASE,
+)
+
+
+def reading_priority(row):
+    """Prefer an explicit abstract summary to isolated measurements."""
+    if re.search(
+        r"\b(?:study aim|aims?|future research|study objective)\b",
+        row.get("topic", ""),
+        re.I,
+    ):
+        return len(PRIORITY)
+    if row["section"] == "Abstract":
+        if "background" in row["kind"].lower():
+            return 2
+        if row["kind"] != "Limitation" and ABSTRACT_SUMMARY.match(row["quote"].strip()):
+            return -2
+        if row["kind"] == "Authors' interpretation" or re.search(
+            r"\bconclu(?:de|sion)", row["quote"], re.I
+        ):
+            return -1
+    return PRIORITY.index(row["section"])
+
+
 def polish(doc, body):
     """Deterministic wording and ordering, without changing any source offsets."""
     terms = definitions(body)
@@ -384,23 +411,7 @@ def polish(doc, body):
         if row["kind"] == "Cited background" and not row["markers"]:
             row["kind"] = "Background"
 
-    def rank(row):
-        if re.search(
-            r"\b(?:study aim|aims?|future research|study objective)\b",
-            row.get("topic", ""),
-            re.I,
-        ):
-            return len(PRIORITY)
-        if row["section"] == "Abstract" and (
-            row["kind"] == "Authors' interpretation"
-            or re.search(r"\bconclu(?:de|sion)", row["quote"], re.I)
-        ):
-            return -1
-        if row["section"] == "Abstract" and "background" in row["kind"].lower():
-            return 2
-        return PRIORITY.index(row["section"])
-
-    doc["items"].sort(key=rank)
+    doc["items"].sort(key=reading_priority)
     return doc
 
 
