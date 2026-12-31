@@ -19,3 +19,11 @@ Follow [[tests/test_statements.py]] for the corresponding check or workflow.
 Read the extraction guide before changing statement selection.
 
 - [[statements]] — Private statement extraction, highlight ranking and regression cases.
+
+## Explore
+
+Trace one operation across the commands and the component diagrams.
+
+- [[operation|From verified source to an editorial decision]]
+- [[diagrams|Architecture and behavior]]
+- [All components](https://wikip-co.github.io/wikip-research-project/repositories/)
