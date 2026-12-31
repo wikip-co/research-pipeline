@@ -22,7 +22,7 @@ HEADING = re.compile(
     r"conclusions?(?: and perspectives)?|limitations|keywords?|key words|"
     r"references|bibliography|acknowledg(?:e)?ments?|declarations|funding|"
     r"author contributions|data availability|conflict of interest|abbreviations|supplementary (?:material|information)|explore related subjects|© [12]\d{3})"
-    r"[ *.\t:]*(?=$|#|[A-Z][a-z]|[A-Z]\b)"
+    r"\b[ *.\t:]*(?=$|#|[A-Z][a-z]|[A-Z]\b)"
 )
 # Only recognize inline headings in structured abstracts or administrative text.
 INLINE = {
@@ -144,6 +144,8 @@ def sections(raw, packet):
             )
     starts = []
     for m in HEADING.finditer(raw):
+        if starts and m.start() < starts[-1][2]:
+            continue
         name = m[1].lower()
         if (
             name not in INLINE
@@ -158,6 +160,15 @@ def sections(raw, packet):
             section = "Introduction"
         elif name.startswith("conclusion"):
             section = "Conclusion"
+            # Recover prose after an interleaved second-column heading.
+            inserted = re.match(
+                r"\s*Con(?:fl|ﬂ)ict of interest\s+(?=In conclusion,)",
+                raw[m.end() :],
+                re.I,
+            )
+            if inserted:
+                starts.append((section, m.start(), m.end() + inserted.end()))
+                continue
         elif "discussion" in name:
             section = "Discussion"
         elif name == "limitations":
@@ -165,6 +176,26 @@ def sections(raw, packet):
         elif name in ("results", "findings"):
             section = "Results"
         elif name in ("references", "bibliography"):
+            # A systematic review may repeat a References column on each
+            # table page. Stop collecting table cells but keep scanning for
+            # real section headings. A standalone bibliography still ends it.
+            previous = controller.normalized(raw[max(0, m.start() - 150) : m.start()])
+            following = controller.normalized(raw[m.end() : m.end() + 90])
+            table = re.search(r"Main results Authors[’'] conclusions?$", previous, re.I)
+            bias = previous.endswith("conflict of interest") and re.match(
+                r"^(?:Low|High|Unclear) (?:Low|High|Unclear)\b", following
+            )
+            if name == "references" and (table or bias):
+                label = (
+                    re.search(
+                        r"(?i)(?:Possible\s+)?con(?:fl|ﬂ)ict of\s+interest\s*$",
+                        raw[: m.start()],
+                    )
+                    if bias
+                    else None
+                )
+                starts.append((None, label.start() if label else m.start(), m.end()))
+                continue
             # Some two-column PDFs place the References heading before the conclusion prose.
             if (
                 starts
@@ -200,6 +231,12 @@ def sections(raw, packet):
         if section and raw[a:b].strip():
             end = len(controller.normalized(raw[:b]))
             left = end - len(controller.normalized(raw[a:b]))
+            if section == "Conclusion":
+                declaration = re.search(
+                    r"(?im)^The authors declare(?:d)? (?:that |no )", raw[a:b]
+                )
+                if declaration:
+                    end = len(controller.normalized(raw[: a + declaration.start()]))
             if (
                 section == "Abstract"
                 and len(abstract) >= 300

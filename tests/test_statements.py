@@ -259,13 +259,16 @@ References
         import tempfile
         from unittest.mock import patch
 
-        with tempfile.TemporaryDirectory() as root, patch.dict(
-            os.environ, RESEARCH_WIKI_REPO=root
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(os.environ, RESEARCH_WIKI_REPO=root),
         ):
             pages = Path(root) / "Natural Healing"
             pages.mkdir()
             (pages / "omega-3-fatty-acids.md").touch()
-            rows = [dict(subject="Trial terminology", highlight=True) for _ in range(50)]
+            rows = [
+                dict(subject="Trial terminology", highlight=True) for _ in range(50)
+            ]
             rows[0]["subject"] = "New compound"
             rows[-2]["subject"] = "Omega‐3 fatty acids and probiotics"
             rows[-1]["subject"] = "Omega-3 fatty acids"
@@ -286,11 +289,17 @@ References
 
     def test_abstract_takeaway_precedes_detail_even_with_same_kind(self):
         for cue in ("Conclusion", "Taken together,", "These findings suggest"):
-            detail = dict(section="Abstract", kind="Authors' interpretation", quote="The assay measured a marker.")
+            detail = dict(
+                section="Abstract",
+                kind="Authors' interpretation",
+                quote="The assay measured a marker.",
+            )
             end = dict(detail, quote=cue + " the mechanism remains uncertain.")
             cited = dict(end, kind="Cited background")
             rows = [detail, cited, end]
-            self.assertEqual(sorted(rows, key=st.reading_priority), [end, detail, cited])
+            self.assertEqual(
+                sorted(rows, key=st.reading_priority), [end, detail, cited]
+            )
 
     def test_keep_compound_group_labels_intact(self):
         text = "The MD-Lyc and X-MD groups differed from MD alone."
@@ -300,3 +309,31 @@ References
         st.polish(dict(items=[row]), "The Mediterranean diet (MD) was studied.")
         self.assertTrue(row["text"].startswith("The MD-Lyc and X-MD groups"))
         self.assertIn("diet (MD) alone.", row["text"])
+
+    def test_repeated_reference_columns_do_not_hide_later_sections(self):
+        raw = (
+            "Introduction\nThe source describes related compounds.\nMethods\n"
+            "Main results\n\nAuthors’ conclusion\n\nReferences\nTable cells here.\n"
+            "Discussion\nThe discussion reports mixed outcomes in mice.\n"
+            "Possible conﬂict of\ninterest\n\nReferences\nLow\nLow\nUnclear\n"
+            "Conclusion\nConﬂict of interest\n\nIn conclusion, the finding remains uncertain.\n"
+            "The authors declare no competing interests.\nReferences\n"
+            "Discussion\nA cited title must never appear as a new passage."
+        )
+        rows = list(st.collect(raw, packet(raw)))
+        self.assertEqual(
+            {r["section"] for r in rows}, {"Introduction", "Discussion", "Conclusion"}
+        )
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(
+            next(r["quote"] for r in rows if r["section"] == "Conclusion"),
+            "In conclusion, the finding remains uncertain.",
+        )
+
+    def test_wrapped_plural_abstracts_is_not_an_abstract_heading(self):
+        raw = (
+            "Methods\nTwo reviewers independently checked titles and\n"
+            "abstracts. They checked eligibility and extracted tables.\n"
+            "Discussion\nOne study reported inconsistent effects."
+        )
+        self.assertEqual([r[0] for r in st.sections(raw, packet(raw))], ["Discussion"])
