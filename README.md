@@ -1,5 +1,7 @@
 # research-pipeline
 
+[Architecture, commands, modules and behavior diagrams](docs/diagrams/README.md)
+
 Reproducible workspace bootstrap, configuration templates, and local agent runners (`research-test`, `research-autopilot`) for the standalone `wikip-co` scholarly research toolchain.
 
 This repository does **not** duplicate any tool logic. It glues together the standalone `wikip-co` CLIs, agent skills, `browse` browser relay, and local `FreeHand` agent harness so a clean Linux workstation can reproduce the entire research workflow in minutes.

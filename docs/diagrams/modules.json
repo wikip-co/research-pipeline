@@ -1,0 +1,135 @@
+{
+  "title": "research-pipeline · Selected dependencies",
+  "direction": "LR",
+  "graph_attr": {
+    "bgcolor": "#ffffff",
+    "pad": "0.24",
+    "ranksep": "0.42",
+    "nodesep": "0.24",
+    "fontname": "DejaVu Sans Bold",
+    "fontsize": "16",
+    "fontcolor": "#183652"
+  },
+  "node_attr": {
+    "fontname": "DejaVu Sans",
+    "fontsize": "12",
+    "fontcolor": "#19334d",
+    "penwidth": "1.25",
+    "margin": "0.15,0.11",
+    "height": "0.53"
+  },
+  "edge_attr": {
+    "arrowsize": "0.72",
+    "color": "#596f89",
+    "penwidth": "1.25"
+  },
+  "nodes": [
+    {
+      "id": "n0",
+      "label": "controller.py",
+      "attrs": {
+        "color": "#7086a1",
+        "fillcolor": "#f3f6fa",
+        "style": "rounded,filled"
+      }
+    },
+    {
+      "id": "n1",
+      "label": "findings.py",
+      "attrs": {
+        "color": "#8d72b1",
+        "fillcolor": "#f3edff",
+        "style": "rounded,filled"
+      }
+    },
+    {
+      "id": "n2",
+      "label": "anchors.py",
+      "attrs": {
+        "color": "#8d72b1",
+        "fillcolor": "#f3edff",
+        "style": "rounded,filled"
+      }
+    },
+    {
+      "id": "n3",
+      "label": "background.py",
+      "attrs": {
+        "color": "#8d72b1",
+        "fillcolor": "#f3edff",
+        "style": "rounded,filled"
+      }
+    },
+    {
+      "id": "n4",
+      "label": "decisions.py",
+      "attrs": {
+        "color": "#8d72b1",
+        "fillcolor": "#f3edff",
+        "style": "rounded,filled"
+      }
+    },
+    {
+      "id": "n5",
+      "label": "review.py",
+      "attrs": {
+        "color": "#8d72b1",
+        "fillcolor": "#f3edff",
+        "style": "rounded,filled"
+      }
+    },
+    {
+      "id": "n6",
+      "label": "evals/statements.py",
+      "attrs": {
+        "color": "#4076a3",
+        "fillcolor": "#e6f1fb",
+        "style": "rounded,filled"
+      }
+    },
+    {
+      "id": "n7",
+      "label": "evals/desk.py",
+      "attrs": {
+        "color": "#7086a1",
+        "fillcolor": "#f3f6fa",
+        "style": "rounded,filled"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "n0",
+      "to": "n1"
+    },
+    {
+      "from": "n0",
+      "to": "n2"
+    },
+    {
+      "from": "n0",
+      "to": "n3"
+    },
+    {
+      "from": "n0",
+      "to": "n4"
+    },
+    {
+      "from": "n0",
+      "to": "n5"
+    },
+    {
+      "from": "n6",
+      "to": "n0"
+    },
+    {
+      "from": "n6",
+      "to": "n7"
+    },
+    {
+      "from": "n7",
+      "to": "n5"
+    }
+  ],
+  "wrap_width": 35
+}

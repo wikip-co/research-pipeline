@@ -1,0 +1,9 @@
+stateDiagram-v2
+    [*] --> Received
+    Received --> Captured : Source retrieved
+    Received --> Held : Retrieval issue
+    Captured --> Verified : Evidence matches
+    Captured --> Held : Identity issue
+    Verified --> Drafted : Plan accepted
+    Verified --> Held : Evidence issue
+    Drafted --> Proposed : Publish mode only
