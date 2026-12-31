@@ -113,7 +113,7 @@ References
             [8, 9],
         )
 
-    def test_shortlist_preserves_all_and_promotes_limits(self):
+    def test_shortlist_keeps_limits_available_in_full_list(self):
         rows = [
             dict(subject="Plant", topic="Study", section="Discussion", kind="Finding")
             for _ in range(10)
@@ -124,10 +124,10 @@ References
         st.highlight(doc, "Title", lambda *a, **kw: {"ids": [0, 1, -1, False, 12]})
         self.assertEqual(len(rows), 10)
         self.assertEqual(
-            [i for i, r in enumerate(rows) if r["highlight"]], [0, 1, 2, 3]
+            [i for i, r in enumerate(rows) if r["highlight"]], [0, 1, 3]
         )
         st.highlight(doc, "Title", lambda *a, **kw: {"ids": []})
-        self.assertTrue(all(r["highlight"] for r in rows))
+        self.assertEqual([r["kind"] for r in rows if not r["highlight"]], ["Limitation"])
 
     def test_plural_and_ambiguous_abbreviations(self):
         terms = st.definitions(
@@ -136,3 +136,22 @@ References
         self.assertEqual(terms["GSPs"], "grape seed proanthocyanidins")
         self.assertEqual(terms["GSP"], terms["GSPs"])
         self.assertNotIn("AB", terms)
+
+    def test_direct_preserves_scope_modality_and_negation(self):
+        for rest in ("the extract may reduce scores in rats.",
+                     "p53 did not change in treated cells.",
+                     "in 20 participants, A and B were associated."):
+            expected = rest if rest.startswith('p53') else rest[0].upper() + rest[1:]
+            self.assertEqual(st.direct("The authors reported that " + rest), expected)
+        for phrase in ("The authors suggested that X helps.",
+                       "The authors cite a rat study in which X changed.",
+                       "The researchers hypothesized that X might help."):
+            self.assertEqual(st.direct(phrase), phrase)
+
+    def test_direct_keeps_quote_and_attribution(self):
+        quote = "The authors reported that the extract had no effect in mice."
+        row = dict(text=quote, section="Abstract", quote=quote, kind="Finding", markers=[])
+        st.polish(dict(items=[row]), quote)
+        self.assertEqual(row["text"], "The extract had no effect in mice.")
+        self.assertEqual(row["quote"], quote)
+        self.assertEqual(row["kind"], "Finding")

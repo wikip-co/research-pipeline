@@ -423,7 +423,7 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
         "For doses compared separately with control, avoid a direct dose comparison. "
         "Omit labels like favorable, no comparator reported and endpoint. Use the measured change itself. "
         "Use at most one relevant limitation per result. "
-        "Use the name of the intervention itself. "
+        "Lead with the intervention or study population. State the result directly without a reporting preamble. "
         "Give a plain subsection title without hashes. Use Disease / Symptom Treatment for disease outcomes, "
         "Healing Properties for biomarkers, Side Effects or Adverse Reactions only for actual harms or tolerability. "
         "A null efficacy result is not an adverse event. Preserve null findings, uncertainty and limitations. "
@@ -436,10 +436,10 @@ def write(packet, candidate, records, complete, record, policy, correction=None)
             "Use sample_cues only with their exact source groups. Never use an age, duration, citation, "
             "percentage or dose as a sample size. A blank field means omit it unless explicit in the quote. ")
     if packet.get("coverage") == "abstract":
-        instructions += "Attribute findings to the authors in the abstract. "
+        instructions += "Use only what the abstract establishes. The renderer discloses abstract-only coverage. "
     if correction:
         instructions += (
-            "Give a qualitative account of what the authors reported. Omit quantitative estimates, "
+            "State the qualitative result directly. Omit quantitative estimates, "
             "statistics and time points. No effect estimates, intervals or p-values. Keep explicit small sample sizes. "
             "Use words for direction and limitations. Avoid claims of benefit from null results. "
             "Keep the exact endpoint acronym. Do not infer a comparator or explain subgroup variation."
