@@ -40,7 +40,7 @@ def document_vectors(encoder, texts, archive, cache):
     return vectors, False
 
 
-def related(folder, encoder, query=None, cache=None, *, hybrid=False):
+def related(folder, encoder, query=None, cache=None, *, hybrid=False, sections=False):
     if hybrid and encoder is None:
         raise ValueError("Hybrid search requires embeddings")
     packet = load(folder / "packet.json")
@@ -48,7 +48,12 @@ def related(folder, encoder, query=None, cache=None, *, hybrid=False):
     if record and record["archive_sha256"] != packet["archive_sha256"]:
         raise ValueError("Source mismatch")
     body = packet["body_markdown"]
-    pool = passages(body, 75000)
+    if sections:
+        from statements import collect
+
+        pool = list(collect((folder / "article.txt").read_text(), packet))
+    else:
+        pool = passages(body, 75000)
     questions = (
         [query]
         if query
@@ -99,6 +104,7 @@ def related(folder, encoder, query=None, cache=None, *, hybrid=False):
     return dict(
         archive_sha256=packet["archive_sha256"],
         groups=groups,
+        pool="sections" if sections else "ranked",
         cached=cached,
         method="BM25 + EmbeddingGemma Biomed 512"
         if hybrid
@@ -112,6 +118,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folders", nargs="+", type=Path)
     parser.add_argument("--query")
+    parser.add_argument(
+        "--sections",
+        action="store_true",
+        help="Use section-aware passages from the matching article.txt",
+    )
     ranker = parser.add_mutually_exclusive_group()
     ranker.add_argument(
         "--hybrid",
@@ -136,5 +147,12 @@ if __name__ == "__main__":
     for folder in args.folders:
         write(
             args.out or folder / "related.json",
-            related(folder, model, args.query, args.index_dir, hybrid=args.hybrid),
+            related(
+                folder,
+                model,
+                args.query,
+                args.index_dir,
+                hybrid=args.hybrid,
+                sections=args.sections,
+            ),
         )

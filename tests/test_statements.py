@@ -123,11 +123,11 @@ References
         doc = {"items": rows}
         st.highlight(doc, "Title", lambda *a, **kw: {"ids": [0, 1, -1, False, 12]})
         self.assertEqual(len(rows), 10)
-        self.assertEqual(
-            [i for i, r in enumerate(rows) if r["highlight"]], [0, 1, 3]
-        )
+        self.assertEqual([i for i, r in enumerate(rows) if r["highlight"]], [0, 1, 3])
         st.highlight(doc, "Title", lambda *a, **kw: {"ids": []})
-        self.assertEqual([r["kind"] for r in rows if not r["highlight"]], ["Limitation"])
+        self.assertEqual(
+            [r["kind"] for r in rows if not r["highlight"]], ["Limitation"]
+        )
 
     def test_plural_and_ambiguous_abbreviations(self):
         terms = st.definitions(
@@ -138,20 +138,118 @@ References
         self.assertNotIn("AB", terms)
 
     def test_direct_preserves_scope_modality_and_negation(self):
-        for rest in ("the extract may reduce scores in rats.",
-                     "p53 did not change in treated cells.",
-                     "in 20 participants, A and B were associated."):
-            expected = rest if rest.startswith('p53') else rest[0].upper() + rest[1:]
+        for rest in (
+            "the extract may reduce scores in rats.",
+            "p53 did not change in treated cells.",
+            "in 20 participants, A and B were associated.",
+        ):
+            expected = rest if rest.startswith("p53") else rest[0].upper() + rest[1:]
             self.assertEqual(st.direct("The authors reported that " + rest), expected)
-        for phrase in ("The authors suggested that X helps.",
-                       "The authors cite a rat study in which X changed.",
-                       "The researchers hypothesized that X might help."):
+        for phrase in (
+            "The authors suggested that X helps.",
+            "The authors cite a rat study in which X changed.",
+            "The researchers hypothesized that X might help.",
+        ):
             self.assertEqual(st.direct(phrase), phrase)
 
     def test_direct_keeps_quote_and_attribution(self):
         quote = "The authors reported that the extract had no effect in mice."
-        row = dict(text=quote, section="Abstract", quote=quote, kind="Finding", markers=[])
+        row = dict(
+            text=quote, section="Abstract", quote=quote, kind="Finding", markers=[]
+        )
         st.polish(dict(items=[row]), quote)
         self.assertEqual(row["text"], "The extract had no effect in mice.")
         self.assertEqual(row["quote"], quote)
         self.assertEqual(row["kind"], "Finding")
+
+    def test_flat_sections_after_abstract(self):
+        raw = (
+            "Abstract The tea trial compared two groups of adult participants.\n"
+            "     Background Tea contains a mixture of polyphenols [3]. Materials and methods "
+            "The tea was dispensed from an opaque container. Results "
+            "Tea had no effect on the primary endpoint. Discussion The small trial was inconclusive. "
+            "Conclusion A larger trial may be needed. References Some reference with a long title."
+        )
+        body = packet(raw)
+        rows = list(st.collect(raw, body))
+        self.assertEqual(
+            [r["section"] for r in rows],
+            ["Abstract", "Conclusion", "Introduction", "Discussion", "Results"],
+        )
+        for r in rows:
+            self.assertEqual(body["body_markdown"][r["start"] : r["end"]], r["quote"])
+            self.assertNotIn("opaque", r["quote"])
+            self.assertNotIn("Some reference", r["quote"])
+
+    def test_preserve_prose_and_bound_matching_abstract(self):
+        abstract = "Results showed no difference in either arm. " * 8
+        raw = (
+            "Abstract "
+            + abstract
+            + "Navigation should stay outside the verified abstract."
+        )
+        pkt = dict(packet(raw), abstract=abstract)
+        parts = list(st.sections(raw, pkt))
+        self.assertEqual(len(parts), 1)
+        _, left, right = parts[0]
+        self.assertEqual(pkt["body_markdown"][left:right], abstract.strip())
+
+    def test_focus_preserves_subjects_and_expanded_list(self):
+        rows = [dict(subject="Class", highlight=True) for _ in range(45)]
+        rows[-1]["subject"] = "Different"
+        st.focus(rows)
+        self.assertEqual(len(rows), 45)
+        self.assertEqual(sum(x["highlight"] for x in rows), 25)
+        self.assertTrue(rows[0]["highlight"] and rows[-1]["highlight"])
+
+    def test_section_search_rejects_mismatched_source(self):
+        import tempfile
+        import json
+        import related
+
+        raw = "Introduction\nGinger is a plant used in earlier studies [3]."
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "article.txt").write_text(raw)
+            (root / "packet.json").write_text(
+                json.dumps(dict(packet(raw), archive_sha256="a"))
+            )
+            result = related.related(root, None, "ginger", sections=True)
+            self.assertEqual(result["groups"][0]["hits"][0]["section"], "Introduction")
+            (root / "article.txt").write_text("Different source")
+            with self.assertRaises(ValueError):
+                related.related(root, None, "ginger", sections=True)
+
+    def test_numbered_headings_and_figure_boundaries(self):
+        raw = (
+            "Abstract A short summary of the effects of a plant extract.\n"
+            "1 Introduction A compound was found in the plant [2]. "
+            "2 Methods 2.1 The samples were tested separately. "
+            "3 Results 3.1 The plant did not reduce scores. Full size table "
+            "4 Discussion Results in mice remained uncertain. "
+            "5 Conclusion More testing is needed before drawing conclusions."
+        )
+        spans = list(st.collect(raw, packet(raw)))
+        self.assertEqual(
+            {s["section"] for s in spans},
+            {"Abstract", "Introduction", "Results", "Discussion", "Conclusion"},
+        )
+        for span in spans:
+            self.assertNotIn("samples were tested", span["quote"])
+            self.assertEqual(
+                packet(raw)["body_markdown"][span["start"] : span["end"]], span["quote"]
+            )
+
+    def test_structured_abstract_remains_intact_and_excludes_navigation(self):
+        raw = (
+            "Abstract Background A botanical extract was compared to a control. "
+            "Methods Two arms. Results Neither arm changed measurably. Conclusion The result was inconclusive. "
+            "Explore related subjects Discover other papers about supplements.\n"
+            "Introduction Prior work discussed other sources of the nutrient."
+        )
+        pkt = packet(raw)
+        sections = list(st.sections(raw, pkt))
+        self.assertEqual([s[0] for s in sections], ["Abstract", "Introduction"])
+        abstract = pkt["body_markdown"][sections[0][1] : sections[0][2]]
+        self.assertIn("inconclusive", abstract)
+        self.assertNotIn("Discover", abstract)
