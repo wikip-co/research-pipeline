@@ -337,3 +337,26 @@ References
             "Discussion\nOne study reported inconsistent effects."
         )
         self.assertEqual([r[0] for r in st.sections(raw, packet(raw))], ["Discussion"])
+
+    def test_unfamiliar_expansions_are_retained_outside_highlights(self):
+        body = "Extracts contained green tea polyphenols (GTP) and tannins."
+        row = dict(
+            text="The extract contained giant tree proteins (GTP) and tannins.",
+            quote=body,
+            subject="Tea",
+            section="Abstract",
+            topic="Composition",
+            kind="Finding",
+            markers=[],
+        )
+        doc = st.polish(dict(items=[row]), body)
+        st.highlight(doc, "Composition", None)
+        self.assertEqual(doc["items"][0]["check_expansions"], ["GTP"])
+        self.assertEqual(doc["items"][0]["quote"], body)
+        self.assertFalse(doc["items"][0]["highlight"])
+        self.assertEqual(
+            st.check_expansions("Green tea polyphenols (GTP)", st.vocabulary(body)), []
+        )
+        self.assertEqual(
+            st.check_expansions("GTP and tannin.", st.vocabulary(body)), []
+        )
