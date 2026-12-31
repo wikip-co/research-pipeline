@@ -190,3 +190,5 @@ python3 evals/intake.py "$SNAPSHOT" "$RUN" --sections --clef off
 ```
 
 One worker may retrieve the next paper during extraction. The serial worker verifies the archived packet, preserves evidence spans, and records per-case metrics under `caseNNN/sections/`. Optional `--triage` uses an already running Clef for title ordering. Section mode skips article drafting and claim approval. Review selected `suggestions.json` files through the sibling dashboard's `samples.py`. Capture holds and empty cases remain visible in `results.jsonl`. This mode never submits a PR or marks an alert processed.
+
+When a verified abstract produced no suggestions, the desk can offer a single source sentence for private review. The sentence must occur near the end, start with a known item also named in the title and use an explicit outcome or uncertainty phrase. A paired short name can be expanded when both full names and both corresponding prefixes are explicitly defined in the abstract. The exact source sentence and offsets remain available. Check study scope and edit for independent readability before reuse. The recovery path does not create a publication plan.

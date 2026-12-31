@@ -393,3 +393,41 @@ References
         text = pkt["body_markdown"][abstract[1] : abstract[2]]
         self.assertIn("Benefits remain uncertain.", text)
         self.assertNotIn("Keywords", text)
+
+    def test_empty_abstract_source_lead_retains_scope_and_cannot_promote_enzyme(self):
+        import os
+        import tempfile
+        from unittest.mock import patch
+
+        def lead(title, body):
+            pkt = dict(coverage="abstract", title=title, body_markdown=body)
+            return st.abstract_lead(pkt, list(st.collect(body, pkt)))
+
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(os.environ, RESEARCH_WIKI_REPO=root),
+        ):
+            d = Path(root) / "Natural Healing"
+            d.mkdir()
+            for slug in ("probiotics", "curcumin", "piperine", "glutathione"):
+                (d / (slug + ".md")).touch()
+            text = "Probiotics could have effects in preterm rats."
+            row = lead("Probiotics in animals", text)
+            self.assertEqual(row["text"], text)
+            self.assertEqual(row["quote"], text)
+            self.assertTrue(row["source_lead"])
+            self.assertIsNone(
+                lead(
+                    "Glutathione peroxidase activity",
+                    "Glutathione peroxidase may play a role in disease.",
+                )
+            )
+            self.assertIsNone(lead("Different treatment", text))
+            body = (
+                "The treatment was curcumin plus piperine (Curc + Pipe). "
+                "Conclusion Curc + Pipe co-supplementation may affect one outcome but did not affect another."
+            )
+            row = lead("Curcumin and piperine", body)
+            self.assertTrue(row["text"].startswith("Curcumin plus piperine"))
+            self.assertIn("did not", row["text"])
+            self.assertEqual(row["quote"], body[row["start"] : row["end"]])

@@ -577,6 +577,68 @@ def highlight(doc, title, complete):
     return doc
 
 
+def abstract_lead(packet, spans):
+    """Return at most one private source sentence when extraction came up empty."""
+    if packet["coverage"] != "abstract" or not spans or not (terms := page_terms()):
+        return None
+    title = re.sub(r"[‐‑–-]", " ", packet["title"].casefold())
+    named = set(terms.findall(title))
+    if not named:
+        return None
+    body = packet["body_markdown"]
+    # A combination may have a locally defined short label. Only expand
+    # unambiguous paired prefixes of two explicitly named substances.
+    labels = {}
+    for match in re.finditer(
+        r"\b([A-Za-z]+) (?:plus|and) ([A-Za-z]+) \(([A-Za-z]{3,}) \+ ([A-Za-z]{3,})\)",
+        body,
+    ):
+        first, second, x, y = match.groups()
+        if all(
+            long.casefold() in named and long.casefold().startswith(short.casefold())
+            for long, short in ((first, x), (second, y))
+        ):
+            labels.setdefault(f"{x} + {y}", set()).add(f"{first} plus {second}")
+    for i in reversed(range(max(0, len(spans) - 3), len(spans))):
+        q = spans[i]["quote"]
+        if len(q) > 750 or not q.endswith("."):
+            continue
+        text = re.sub(r"^(?:conclusions?|interpretation)\b[ :.–—-]+", "", q, flags=re.I)
+        for label, pairs in labels.items():
+            if len(pairs) == 1 and text.startswith(label + " "):
+                text = next(iter(pairs)) + text[len(label) :]
+        # Require the named intervention to start the sentence. A gene,
+        # enzyme, receptor, or an unrelated comparator is not sufficient.
+        start = terms.match(re.sub(r"[‐‑–-]", " ", text.casefold()))
+        if not start or start[0] not in named:
+            continue
+        if not re.match(
+            r"^(?: (?:plus|and) [A-Za-z-]+)?(?: (?:co[- ]?)?(?:supplementation|treatment|administration|intake))? "
+            r"(?:may|could|might|did not|was associated|were associated|improved|reduced|increased|decreased)\b",
+            text[start.end() :],
+            re.I,
+        ):
+            continue
+        if not 15 <= len(text) <= 750 or len(start[0]) > 120:
+            continue
+        row = bind(
+            body,
+            spans,
+            {i: q},
+            dict(
+                first=i,
+                last=i,
+                subject=text[0].upper() + text[1 : start.end()],
+                topic="Abstract conclusion",
+                kind="Authors' interpretation",
+                text=text[:1].upper() + text[1:],
+            ),
+        )
+        row["source_lead"] = True
+        return row
+    return None
+
+
 def build(folder, complete):
     packet = desk.load(folder, "packet")
     controller.check_source(packet)
@@ -611,6 +673,8 @@ def build(folder, complete):
         ),
         body,
     )
+    if not doc["items"] and (lead := abstract_lead(packet, spans)):
+        doc["items"].append(lead)
     return highlight(doc, packet["title"], complete)
 
 
