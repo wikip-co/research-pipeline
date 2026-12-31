@@ -104,7 +104,7 @@ def sections(raw, packet):
         yield "Abstract", 0, len(body)
         return
     # Retain source offsets when a web backend flattens Markdown to one line.
-    raw = re.sub(r" (?=## [A-Z])", "\n", raw)
+    raw = re.sub(r" (?=## (?:\d+(?:\.\d+)*\.? )?[A-Z])", "\n", raw)
     # Preserve a structured abstract as one span. Springer often puts the
     # whole abstract on one line, including embedded Results and Conclusion.
     raw = re.sub(
@@ -143,8 +143,23 @@ def sections(raw, packet):
                 end - len(controller.normalized(prefix[: end_marker.start()])),
                 end,
             )
+    # A structured abstract can contain standalone headings which also
+    # occur in the body. Only mask them when bounded by a keywords line.
+    internal = None
+    abstract_line = re.search(
+        r"(?im)^[ #*\t]*abstract[ *\t]*$\s+(?:background|objectives?|aims?)[ \t:]*$",
+        raw[:10000],
+    )
+    if abstract_line:
+        start = raw.index("\n", abstract_line.start())
+        prefix = raw[start : start + 6500]
+        boundary = re.search(r"(?im)^[ #*\t]*key ?words?\b", prefix)
+        if boundary and re.search(r"(?im)^results[ \t:]*$", prefix[: boundary.start()]):
+            internal = (start, start + boundary.start())
     starts = []
     for m in HEADING.finditer(raw):
+        if internal and internal[0] <= m.start() < internal[1]:
+            continue
         if starts and m.start() < starts[-1][2]:
             continue
         name = m[1].lower()

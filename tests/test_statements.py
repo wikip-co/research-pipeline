@@ -360,3 +360,36 @@ References
         self.assertEqual(
             st.check_expansions("GTP and tannin.", st.vocabulary(body)), []
         )
+
+    def test_inline_numbered_markdown_breaks_a_flat_abstract(self):
+        raw = (
+            "Journal header ## ABSTRACT This abstract has a useful final sentence. "
+            "## 1 Introduction A previous study reported an effect in cells. "
+            "## 2 Materials and Methods Specific details to exclude from this statement list. "
+            "## 3 Results ### 3.1 Effects The measured response increased in both groups. "
+            "## 4 Discussion Only limited data support the finding. "
+            "## 5 Conclusion The authors found a small effect. ## References Examples."
+        )
+        pkt = packet(raw)
+        sections = list(st.sections(raw, pkt))
+        self.assertEqual(
+            [s for s, _, _ in sections],
+            ["Abstract", "Introduction", "Results", "Discussion", "Conclusion"],
+        )
+        _, a, b = sections[0]
+        self.assertEqual(
+            pkt["body_markdown"][a:b], "This abstract has a useful final sentence."
+        )
+
+    def test_keywords_bound_multiline_structured_abstract(self):
+        raw = (
+            "Abstract\n\nBackground\nThe study examined tea.\nMethods\nA small trial.\n"
+            "Results\nNo change was observed.\nConclusion\nBenefits remain uncertain.\n"
+            "Keywords: Tea\n\n1.\nIntroduction\nEarlier studies reported mixed results."
+        )
+        pkt = packet(raw)
+        abstract, intro = st.sections(raw, pkt)
+        self.assertEqual((abstract[0], intro[0]), ("Abstract", "Introduction"))
+        text = pkt["body_markdown"][abstract[1] : abstract[2]]
+        self.assertIn("Benefits remain uncertain.", text)
+        self.assertNotIn("Keywords", text)
