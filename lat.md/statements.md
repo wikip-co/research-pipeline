@@ -71,7 +71,9 @@ The retry requires a shared catalog term in the title, proposed subject and sour
 
 ## Matched reading budgets
 
-Try `--ranking balanced --limit 3 --clef required` in section intake. [[evals/shortlists.py#balanced]] prioritizes a thesis, a finding, a qualification and background within one budget. It defaults to four. Pattern matches are cues for inspection. All candidates remain accessible. Keep the original comparison arms frozen.
+Try `--ranking balanced --limit 3 --clef required` in section intake. [[evals/shortlists.py#balanced]] prioritizes a thesis, a finding, a qualification and background within one budget. It defaults to four.
+
+Pattern matches are cues for inspection. All candidates remain accessible. Keep the original comparison arms frozen.
 
 The optional cleanup pass removes a trailing citation marker only when it occurs in the source markers. It can omit a trailing parenthesized p value when significance is stated. Check the earlier wording for lost detail.
 
