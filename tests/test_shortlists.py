@@ -261,3 +261,36 @@ class EmptyAudit(unittest.TestCase):
         self.assertFalse(
             recover("Tiny", p | {"body_markdown": "Tiny"}, self.fail)["items"]
         )
+
+    def test_audit_runs_on_empty_rows_only(self):
+        from audit_empty import audit
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "blind.json").write_text('[{"doi":"a"},{"doi":"b"}]')
+            (root / "scores").write_text(
+                '{"case":0,"outcome":"empty"}\n{"case":1,"outcome":"identity_review"}\n'
+            )
+            folder = root / "batch" / "case000" / "sections"
+            folder.mkdir(parents=True)
+            raw = "Sample tea result with no difference from the control."
+            (folder / "article.txt").write_text(raw)
+            packet = {"body_markdown": raw, "coverage": "abstract", "title": "Tea"}
+            with patch.object(
+                rep,
+                "load_case",
+                return_value=({"sha256": "hash", "doi": "a"}, packet, []),
+            ) as load:
+                counts = audit(
+                    root, root / "diagnostic", lambda *a, **kw: {"statements": []}
+                )
+            self.assertEqual(load.call_count, 1)
+            self.assertEqual(counts["empty_cases"], 1)
+            self.assertEqual(counts["with_abstract"], 1)
+            self.assertTrue(
+                json.loads((root / "diagnostic" / "0.json").read_text())[
+                    "diagnostic_only"
+                ]
+            )
+            self.assertFalse((root / "diagnostic" / "1.json").exists())

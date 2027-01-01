@@ -60,7 +60,7 @@ def audit(root, dest, complete):
     for n, row in enumerate(results):
         if row["outcome"] != "empty":
             continue
-        doc, p = replication.load_case(root, n, sources[n], row)
+        doc, p, _ = replication.load_case(root, n, sources[n], row)
         raw = (root / "batch" / f"case{n:03d}" / "sections" / "article.txt").read_text()
         retry = recover(raw, p, complete)
         for item in retry["items"]:
