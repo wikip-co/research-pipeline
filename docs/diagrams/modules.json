@@ -1,100 +1,79 @@
 {
   "title": "research-pipeline · Selected dependencies",
-  "direction": "LR",
+  "direction": "TB",
   "graph_attr": {
     "bgcolor": "#ffffff",
-    "pad": "0.24",
-    "ranksep": "0.42",
-    "nodesep": "0.24",
+    "pad": "0.32",
+    "ranksep": "0.67",
+    "nodesep": "0.44",
     "fontname": "DejaVu Sans Bold",
     "fontsize": "16",
-    "fontcolor": "#183652"
+    "fontcolor": "#183652",
+    "label": "",
+    "splines": "polyline",
+    "dpi": "125"
   },
   "node_attr": {
+    "shape": "plain",
     "fontname": "DejaVu Sans",
-    "fontsize": "12",
-    "fontcolor": "#19334d",
-    "penwidth": "1.25",
-    "margin": "0.15,0.11",
-    "height": "0.53"
+    "fontsize": "13",
+    "fontcolor": "#153646"
   },
   "edge_attr": {
     "arrowsize": "0.72",
-    "color": "#596f89",
-    "penwidth": "1.25"
+    "color": "#557990",
+    "penwidth": "1.25",
+    "tailport": "s",
+    "headport": "n"
   },
   "nodes": [
     {
       "id": "n0",
       "label": "controller.py",
-      "attrs": {
-        "color": "#7086a1",
-        "fillcolor": "#f3f6fa",
-        "style": "rounded,filled"
-      }
+      "icon": "programming.language.Python",
+      "description": "Direct paper processing"
     },
     {
       "id": "n1",
       "label": "findings.py",
-      "attrs": {
-        "color": "#8d72b1",
-        "fillcolor": "#f3edff",
-        "style": "rounded,filled"
-      }
+      "icon": "programming.flowchart.Document",
+      "description": "Compose findings"
     },
     {
       "id": "n2",
       "label": "anchors.py",
-      "attrs": {
-        "color": "#8d72b1",
-        "fillcolor": "#f3edff",
-        "style": "rounded,filled"
-      }
+      "icon": "azure.general.Search",
+      "description": "Locate support"
     },
     {
       "id": "n3",
       "label": "background.py",
-      "attrs": {
-        "color": "#8d72b1",
-        "fillcolor": "#f3edff",
-        "style": "rounded,filled"
-      }
+      "icon": "programming.flowchart.MultipleDocuments",
+      "description": "Select context"
     },
     {
       "id": "n4",
       "label": "decisions.py",
-      "attrs": {
-        "color": "#8d72b1",
-        "fillcolor": "#f3edff",
-        "style": "rounded,filled"
-      }
+      "icon": "azure.ml.CognitiveServices",
+      "description": "Apply decision questions"
     },
     {
       "id": "n5",
       "label": "review.py",
-      "attrs": {
-        "color": "#8d72b1",
-        "fillcolor": "#f3edff",
-        "style": "rounded,filled"
-      }
+      "icon": "azure.general.GlobeSuccess",
+      "description": "Bind review to evidence"
     },
     {
       "id": "n6",
       "label": "evals/statements.py",
-      "attrs": {
-        "color": "#4076a3",
-        "fillcolor": "#e6f1fb",
-        "style": "rounded,filled"
-      }
+      "icon": "custom.workflow.Collectors",
+      "description": "Rank candidate sentences"
     },
     {
       "id": "n7",
       "label": "evals/desk.py",
-      "attrs": {
-        "color": "#7086a1",
-        "fillcolor": "#f3f6fa",
-        "style": "rounded,filled"
-      }
+      "icon": "custom.workflow.ReviewBundle",
+      "description": "Assemble review packets"
     }
   ],
   "edges": [
@@ -131,5 +110,7 @@
       "to": "n5"
     }
   ],
-  "wrap_width": 35
+  "wrap_width": 26,
+  "icon_layout": "above",
+  "icon_size": 52
 }

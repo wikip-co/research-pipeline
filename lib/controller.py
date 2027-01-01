@@ -237,6 +237,7 @@ def git_base(repo, refresh=False):
     return git("rev-parse", "HEAD")
 
 
+# @lat: [[lat.md/operation#From verified source to an editorial decision]]
 class Job:
     def __init__(self, mode, url):
         self.mode = mode

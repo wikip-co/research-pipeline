@@ -532,6 +532,7 @@ def focus(items, limit=25):
         items[i]["highlight"] = i in ranked
 
 
+# @lat: [[lat.md/operation#Troubleshooting and verification]]
 def highlight(doc, title, complete):
     """Rank for reading only. Never discard an item based on this pass."""
     items = doc["items"]
