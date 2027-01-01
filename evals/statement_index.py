@@ -4,6 +4,8 @@ import argparse
 import hashlib
 import json
 import os
+import re
+from itertools import combinations
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -195,7 +197,45 @@ def records(db, subject=None, topic=None):
     ]
 
 
-def outlines(rows, proposals=False):
+def heading(topic):
+    """Normalize only reversible label variants. Keep all qualifiers and item labels."""
+    match = re.fullmatch(r"(sensitivity|response|resistance) to ([a-z]+)", topic)
+    return f"{match[2]} {match[1]}" if match else topic
+
+
+def nearby(subjects, encode, limit=5):
+    """Surface similar labels within a subject. Similarity cannot establish equivalence."""
+    from math import hypot, sumprod
+
+    labels = sorted(
+        {label for topics in subjects.values() if len(topics) > 1 for label in topics}
+    )
+    if not labels:
+        return {}
+    vectors = encode(["title: none | text: " + label for label in labels])
+    by_label = {}
+    for label, vector in zip(labels, vectors, strict=True):
+        vector = list(map(float, vector))
+        length = hypot(*vector)
+        if not 0 < length < float("inf"):
+            raise ValueError("Invalid embedding")
+        by_label[label] = [v / length for v in vector]
+    result = {}
+    for subject, topics in subjects.items():
+        if len(topics) < 2:
+            continue
+        pairs = sorted(
+            (sumprod(by_label[a], by_label[b]), a, b)
+            for a, b in combinations(sorted(topics), 2)
+        )
+        result[subject] = [
+            dict(left=a, right=b, similarity=round(score, 5))
+            for score, a, b in reversed(pairs[-limit:])
+        ]
+    return result
+
+
+def outlines(rows, proposals=False, *, group=False):
     """Use identical evidence in both layouts. Never collapse conflicting statements."""
     papers, subjects = {}, {}
     for item in rows:
@@ -203,6 +243,8 @@ def outlines(rows, proposals=False):
             continue
         subject = item["subject"].strip().casefold()
         topic = item["topic"].strip().casefold()
+        if group:
+            topic = heading(topic)
         papers.setdefault(item["doi"], []).append(item)
         subjects.setdefault(subject, {}).setdefault(topic, []).append(item)
     return {"by_paper": papers, "by_subject": subjects}
@@ -215,6 +257,16 @@ def main():
     parser.add_argument(
         "--include-pending", action="store_true", help="Diagnostic outlines only"
     )
+    parser.add_argument(
+        "--group-topics",
+        action="store_true",
+        help="Group reversible heading variants while retaining every record",
+    )
+    parser.add_argument(
+        "--suggest-topics",
+        action="store_true",
+        help="Suggest pairs using the cached biomedical encoder on CPU",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     bundles = read_desk(args.desk)
@@ -226,7 +278,12 @@ def main():
         replay(db, bundles)
         if records(db) != first:
             raise ValueError("Replay changed the index")
-        views = outlines(first, args.include_pending)
+        views = outlines(first, args.include_pending, group=args.group_topics)
+        if args.suggest_topics:
+            from retrieval import TextEncoder
+
+            pairs = nearby(views["by_subject"], TextEncoder().encode)
+            (args.output / "suggestions.json").write_text(pack(pairs))
         (args.output / "outlines.json").write_text(pack(views))
         print(
             pack(

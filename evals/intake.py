@@ -68,21 +68,21 @@ def capture(row, folder):
     return result
 
 
-def extract(folder):
+def extract(folder, **reading):
     """Verify the captured packet again and retain only private suggestions."""
     from section_batch import measure
 
     work = folder / "sections"
     work.mkdir(mode=0o700)
     try:
-        score = measure(folder)
+        score = measure(folder, **reading)
     except Hold as error:
         score = dict(outcome=str(error))
     save(work / "metrics.json", score)
     return score
 
 
-def pipeline(rows, root, pool, *, clef, sections=False):
+def pipeline(rows, root, pool, *, clef, sections=False, reading=None):
     """One capture may overlap one draft. Only verified packets reach the serial draft worker."""
 
     def submit(row):
@@ -99,7 +99,7 @@ def pipeline(rows, root, pool, *, clef, sections=False):
         if result["outcome"] in {"full", "abstract"}:
             result["coverage"] = result["outcome"]
             if sections:
-                result.update(extract(folder))
+                result.update(extract(folder, **(reading or {})))
             else:
                 result.update(attempt(folder / "input.json", folder / "trial", "evidence", clef))
         yield result
@@ -135,9 +135,17 @@ def main():
     parser.add_argument(
         "--sections", action="store_true", help="Extract private statement samples instead of article drafts"
     )
+    import shortlists
+    shortlists.arguments(parser)
     args = parser.parse_args()
+    reading = shortlists.options(args)
+    if not args.sections and (args.ranking != "current" or args.limit or args.cleanup or args.recover_abstracts):
+        parser.error("Reading options require --sections")
+    scored = args.ranking in shortlists.SCORED
+    if scored and args.clef == "off":
+        parser.error("Clef ranking requires --clef auto or required")
     if args.sections:
-        if args.clef == "required" and not args.triage:
+        if args.clef == "required" and not args.triage and not scored:
             parser.error("Section samples do not run claim support. Use --clef off or request title triage.")
         os.environ["RESEARCH_CLEF_MODE"] = "off"
     raw = args.snapshot.read_bytes()
@@ -149,7 +157,7 @@ def main():
     root.mkdir(mode=0o700)
     save(
         root / "manifest.json",
-        dict(sha256=hashlib.sha256(raw).hexdigest(), count=len(rows), clef=args.clef, triage=args.triage, sections=args.sections),
+        dict(sha256=hashlib.sha256(raw).hexdigest(), count=len(rows), clef=args.clef, triage=args.triage, sections=args.sections, reading=reading),
     )
     log = []
     ordered = stream(rows, log, limit=100) if args.triage else rows
@@ -158,7 +166,7 @@ def main():
             ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool,
             (root / "results.jsonl").open("x") as out,
         ):
-            for result in pipeline(ordered, root, pool, clef=args.clef, sections=args.sections):
+            for result in pipeline(ordered, root, pool, clef=args.clef, sections=args.sections, reading=reading):
                 print(json.dumps(result), file=out, flush=True)
                 if result.get("exit", 0) or result["outcome"] in {
                     "timeout",

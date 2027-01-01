@@ -8,6 +8,7 @@ import re
 import time
 
 import statements
+import shortlists
 from controller import Job, Hold, check_source, local_json, normalized, save
 
 
@@ -34,10 +35,10 @@ FRAME = re.compile(
 )
 
 
-def measure(folder, complete=local_json):
+def measure(folder, complete=local_json, **reading):
     start = time.monotonic()
     packet = prepare(folder, folder / "sections")
-    doc = statements.build(folder / "sections", complete)
+    doc = statements.build(folder / "sections", complete, **reading)
     items = doc["items"]
     if any(packet["body_markdown"][i["start"] : i["end"]] != i["quote"] for i in items):
         raise Hold("span_error")
@@ -65,7 +66,16 @@ def main():
     parser.add_argument(
         "--wait", type=int, default=0, help="Seconds to wait for each pending capture"
     )
+    shortlists.arguments(parser)
     args = parser.parse_args()
+    requested = (
+        shortlists.options(args)
+        if args.ranking != "current"
+        or args.limit
+        or args.cleanup
+        or args.recover_abstracts
+        else {}
+    )
     os.umask(0o077)
     os.environ.setdefault("LOCAL_LLM_MODEL", "qwen4-35b-a3b")
     for number in range(args.count):
@@ -89,12 +99,16 @@ def main():
             result = dict(outcome=capture["outcome"])
         elif (work / "metrics.json").exists():
             result = json.loads((work / "metrics.json").read_text())
+            if result.get("reading", {}) != requested:
+                raise ValueError("Reading options changed. Use a fresh private batch.")
         else:
             work.mkdir(mode=0o700)
             try:
-                result = measure(folder)
+                result = measure(folder, **requested)
             except Hold as error:
                 result = dict(outcome=str(error))
+            if requested:
+                result["reading"] = requested
             save(work / "metrics.json", result)
         print(json.dumps(dict(case=number, **result)), flush=True)
 

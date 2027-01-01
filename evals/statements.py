@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import desk
+import shortlists
 from wording import check_expansions, vocabulary
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -262,11 +263,71 @@ def sections(raw, packet):
             yield section, left, end
 
 
-def collect(raw, packet):
+def archived_abstract(body, abstract):
+    """Locate a registry abstract by its boundaries. Never substitute registry text."""
+    from difflib import SequenceMatcher
+
+    abstract = re.sub(
+        r"^abstract\b[ :.-]*", "", controller.normalized(abstract or ""), flags=re.I
+    )
+    if not 300 <= len(abstract) <= 6500:
+        return None
+    offsets = [i for i, c in enumerate(body[:9000]) if not c.isspace()]
+    compact = "".join(body[i] for i in offsets)
+    target = "".join(abstract.split())
+    # Exact, unique ends tolerate only small formatting differences in the interior.
+    head, tail = target[:48], target[-48:]
+    if compact.count(head) != 1:
+        return None
+    left = compact.index(head)
+    # A paper can repeat its conclusion in the body. Only consider endings
+    # compatible with the registry length and reject competing boundaries.
+    ends = [
+        m.end()
+        for m in re.finditer(re.escape(tail), compact)
+        if abs(m.end() - left - len(target)) <= len(target) * 0.05
+    ]
+    if offsets[left] > 1500 or len(ends) != 1:
+        return None
+    right = ends[0]
+    if (
+        SequenceMatcher(None, target, compact[left:right], autojunk=False).ratio()
+        < 0.97
+    ):
+        return None
+    return offsets[left], offsets[right - 1] + 1
+
+
+def reading_sections(raw, packet, recover_abstracts):
+    ranges = list(sections(raw, packet))
+    if recover_abstracts and packet["coverage"] == "full":
+        body = packet["body_markdown"]
+        match = archived_abstract(body, packet.get("abstract"))
+        if match:
+            left, right = match
+            yield "Abstract", left, right
+            for section, a, b in ranges:
+                if section == "Abstract":
+                    # A later Summary in the body still deserves reading.
+                    if a >= right:
+                        yield "Text", a, b
+                    continue
+                if a >= right or b <= left:
+                    yield section, a, b
+                else:
+                    if a < left:
+                        yield section, a, left
+                    if b > right:
+                        yield section, right, b
+            return
+    yield from ranges
+
+
+def collect(raw, packet, *, recover_abstracts=False):
     body = packet["body_markdown"]
     groups = {k: [] for k in PRIORITY}
     included = set()
-    for section, a, b in sections(raw, packet):
+    for section, a, b in reading_sections(raw, packet, recover_abstracts):
         start = a
         for end in [m.start() for m in SENTENCE.finditer(body, a, b)] + [b]:
             quote = body[start:end].strip()
@@ -640,7 +701,7 @@ def abstract_lead(packet, spans):
     return None
 
 
-def build(folder, complete):
+def build(folder, complete, **reading):
     packet = desk.load(folder, "packet")
     controller.check_source(packet)
     receipt = desk.load(folder, "verify")
@@ -648,7 +709,8 @@ def build(folder, complete):
         raise ValueError("Unverified capture")
     raw = (folder / "article.txt").read_text()
     body = packet["body_markdown"]
-    spans = list(collect(raw, packet))
+    recover = reading.pop("recover_abstracts", False)
+    spans = list(collect(raw, packet, recover_abstracts=recover))
     seen = set()
     items = []
     rejected = 0
@@ -660,6 +722,11 @@ def build(folder, complete):
                 rejected += 1
                 continue
             key = re.sub(r"\W+", "", row["text"].casefold())
+            if reading.get("cleanup"):
+                # Preserve different subjects, endpoints, signs, doses and evidence.
+                key = tuple(
+                    row[k] for k in ("subject", "topic", "kind", "text", "start", "end")
+                )
             if key not in seen:
                 seen.add(key)
                 items.append(row)
@@ -676,12 +743,20 @@ def build(folder, complete):
     )
     if not doc["items"] and (lead := abstract_lead(packet, spans)):
         doc["items"].append(lead)
-    return highlight(doc, packet["title"], complete)
+    if recover:
+        doc["recover_abstracts"] = True
+    return shortlists.apply(highlight(doc, packet["title"], complete), body, **reading)
 
 
 if __name__ == "__main__":
     os.environ.setdefault("LOCAL_LLM_MODEL", "qwen4-35b-a3b")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
+    shortlists.arguments(parser)
     args = parser.parse_args()
-    print(json.dumps(build(args.folder, controller.local_json), ensure_ascii=False))
+    print(
+        json.dumps(
+            build(args.folder, controller.local_json, **shortlists.options(args)),
+            ensure_ascii=False,
+        )
+    )

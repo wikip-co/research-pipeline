@@ -1,0 +1,201 @@
+import copy
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evals"))
+import replication as rep
+import shortlists as sl
+import statement_index as index
+import statements
+
+
+def row(text, start=0, section="Abstract", subject="Ginger"):
+    return dict(
+        text=text,
+        quote=text,
+        section=section,
+        kind="Finding",
+        subject=subject,
+        topic="Outcome",
+        highlight=True,
+        start=start,
+        end=start + len(text),
+    )
+
+
+class Reading(unittest.TestCase):
+    def test_structured_abstract_uses_archive_offsets_and_preserves_following_sections(
+        self,
+    ):
+        raw = (
+            "Study title\nAim\n"
+            + "Ginger was evaluated in a test population. " * 4
+            + "\nMethods\nWe enrolled ten people and recorded outcomes.\nResults\nThe primary outcome was unchanged.\nConclusion\nNo effect was seen under these conditions."
+        )
+        abstract = statements.controller.normalized(raw.split("\n", 1)[1])
+        raw += "\nIntroduction\nA distinct background statement introduces the topic.\nDiscussion\nNo effect was seen under these conditions."
+        body = statements.controller.normalized(raw)
+        packet = dict(
+            body_markdown=body,
+            coverage="full",
+            abstract="Abstract " + abstract.replace("people", "adults"),
+        )
+        before = list(statements.collect(raw, packet))
+        after = list(statements.collect(raw, packet, recover_abstracts=True))
+        self.assertTrue(
+            any(r["section"] == "Abstract" and "unchanged" in r["quote"] for r in after)
+        )
+        self.assertTrue(any(r["section"] == "Introduction" for r in after))
+        self.assertTrue(all(body[r["start"] : r["end"]] == r["quote"] for r in after))
+        self.assertEqual(before, list(statements.collect(raw, packet)))
+        self.assertIsNone(statements.archived_abstract(body + body, abstract))
+        self.assertIsNone(statements.archived_abstract(body, "Unrelated " * 40))
+        with self.assertRaises(ValueError):
+            list(statements.collect(raw + "Changed", packet, recover_abstracts=True))
+
+    def test_default_and_hybrid_keep_evidence_and_ids(self):
+        items = [
+            row("A finding."),
+            row("Conclusions: more work.", 30),
+            row("Another finding.", 75),
+            row("New ingredient.", 100, "Introduction"),
+        ]
+        doc = {"items": items}
+        old = copy.deepcopy(doc)
+        self.assertEqual(sl.apply(doc, ""), old)
+        self.assertEqual(sl.choose(items, "position", 2), [1, 2])
+        self.assertEqual(sl.choose(items, "hybrid", 2, [0.3, 0.9, 0.1, 0.8]), [1, 3, 2])
+        self.assertEqual(sl.choose(items, "coverage", 2), [1, 3])
+        sl.apply(
+            doc, "", ranking="clef", limit=1, score=lambda q: int(q.startswith("New"))
+        )
+        self.assertEqual(len(items), 4)
+        self.assertEqual(items[-1]["reading_rank"], 1)
+        for i, item in enumerate(items):
+            self.assertEqual(item["quote"], old["items"][i]["quote"])
+            self.assertEqual(item["start"], old["items"][i]["start"])
+        items[3]["check_expansions"] = ["ABC"]
+        self.assertNotIn(3, sl.choose(items, "clef", 2, [0, 0, 0, 1]))
+        self.assertEqual(sl.choose([], "coverage"), [])
+
+    def test_shared_range_reuses_probability_but_retains_both_subjects(self):
+        items = [row("Two outcomes."), row("Two outcomes.", subject="Tea")]
+        calls = []
+        scores = sl.probabilities(items, lambda q: calls.append(q) or 0.8)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sl.choose(items, "hybrid", 3, scores), [0, 1])
+        self.assertEqual(rep.count(items, [])["ranges"], 1)
+
+    def test_invalid_response_discards_all_scores(self):
+        for bad in (float("nan"), -1, 2, True, None):
+            doc = {"items": [row("First"), row("Second", 15)]}
+            sl.apply(
+                doc,
+                "",
+                ranking="hybrid",
+                limit=1,
+                score=lambda q: 1 if q == "First" else bad,
+            )
+            self.assertEqual(doc["reading"]["used"], "position")
+            self.assertFalse(doc["items"][0]["highlight"])
+            self.assertTrue(doc["items"][1]["highlight"])
+
+    def test_cleanup_retains_scope_and_provenance(self):
+        words = "Additionally, our results show that ginger may have no effect in ten rats versus controls. Trial registration: NCT12345678."
+        item = row(words)
+        sl.apply({"items": [item]}, words, cleanup=True)
+        self.assertEqual(item["quote"], words)
+        self.assertEqual(item["before_cleanup"], words)
+        self.assertEqual(
+            item["text"], "Ginger may have no effect in ten rats versus controls."
+        )
+        for text in (
+            "p53 was unchanged in rats.",
+            "Our results suggest that ginger may help.",
+            "The treatment did not improve survival. Trial registration was delayed.",
+        ):
+            r = row(text)
+            sl.apply({"items": [r]}, text, cleanup=True)
+            self.assertEqual(r["text"], text)
+
+    def test_pronoun_and_code_require_grounding(self):
+        r = row("It reduced swelling in rats.")
+        sl.apply({"items": [r]}, "Ginger is present.", cleanup=True)
+        self.assertIn("context_check", r)
+        self.assertEqual(r["text"], r["quote"])
+        r = row("It reduced swelling in rats.") | {
+            "quote": "Ginger reduced swelling in rats."
+        }
+        sl.apply({"items": [r]}, r["quote"], cleanup=True)
+        self.assertEqual(r["text"], r["quote"])
+        for prefix, expected in [
+            ("Resveratrol (RSV). ", "Resveratrol (RSV)"),
+            ("Resveratrol (RSV). Other (RSV). ", "RSV"),
+            ("", "RSV"),
+        ]:
+            r = row("RSV decreased the score.", subject="Resveratrol")
+            sl.apply({"items": [r]}, prefix + r["quote"], cleanup=True)
+            self.assertEqual(r["text"], expected + " decreased the score.")
+
+    def test_topic_alias_preserves_original_labels_and_subjects(self):
+        rows = [
+            dict(row("Finding."), topic=t, doi=str(i), choice="keep")
+            for i, t in enumerate(
+                [
+                    "Sensitivity to chemotherapy",
+                    "Chemotherapy sensitivity",
+                    "No sensitivity to chemotherapy",
+                ]
+            )
+        ]
+        self.assertEqual(len(index.outlines(rows)["by_subject"]["ginger"]), 3)
+        views = index.outlines(rows, group=True)
+        self.assertEqual(len(views["by_subject"]["ginger"]), 2)
+        self.assertEqual(
+            views["by_subject"]["ginger"]["chemotherapy sensitivity"], rows[:2]
+        )
+        self.assertEqual(len(views["by_paper"]), 3)
+        pairs = index.nearby(
+            views["by_subject"] | {"tea": {"other": []}},
+            lambda labels: [[1, 0], [1, 1]],
+        )
+        self.assertEqual(list(pairs), ["ginger"])
+        self.assertEqual(len(views["by_subject"]["ginger"]), 2)
+
+    def test_scores_bind_to_document_and_order(self):
+        doc = {"items": [row("One"), row("Two")]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cache"
+            with self.assertRaises(ValueError):
+                rep.cached(path, doc, None)
+            self.assertEqual(
+                rep.cached(path, doc, lambda q: 0.4), rep.cached(path, doc, None)
+            )
+            doc["items"].reverse()
+            with self.assertRaises(ValueError):
+                rep.cached(path, doc, None)
+
+    def test_masked_single_exposure_balanced_by_coverage(self):
+        cases = [
+            dict(
+                case=i,
+                doi=str(i),
+                sha256="a" * 64,
+                coverage="full" if i < 5 else "abstract",
+                body="First",
+                items=[row("First")],
+                lists={m: [0] for m in sl.MODES},
+            )
+            for i in range(10)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "tasks"
+            rep.stage(cases, folder, 11, 1)
+            rows = json.loads((folder / "tasks.json").read_text())
+            key = json.loads((folder / "key.json").read_text())
+            self.assertEqual(len({r["doi"] for r in rows}), 10)
+            self.assertEqual(len({(r["coverage"], key[r["id"]]) for r in rows}), 10)
+            self.assertTrue(all("lists" not in r for r in rows))
