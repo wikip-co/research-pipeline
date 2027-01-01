@@ -32,6 +32,27 @@ class Review(unittest.TestCase):
                 job.collect()
             fetch.assert_not_called()
 
+    def test_input_title_retraction_uses_permanent_retraction_hold(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, dict(
+                RESEARCH_ARTICLE_DIR=tmp, RESEARCH_INPUT_TITLE="Retracted: Study of ginger",
+                RESEARCH_WIKI_REPO=".", RESEARCH_WIKI_DOMAIN="Natural Healing")):
+            job = c.Job("draft", "https://example.org/p")
+            with self.assertRaisesRegex(c.Hold, "^retraction$"):
+                job.collect()
+
+    def test_early_duplicate_check_skips_scraping(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, dict(
+                RESEARCH_ARTICLE_DIR=tmp, RESEARCH_INPUT_DOI="10.1000/already-cited",
+                RESEARCH_WIKI_REPO=".", RESEARCH_WIKI_DOMAIN="Natural Healing")):
+            job = c.Job("draft", "https://example.org/p")
+            with patch.object(job, "call", return_value={"exists": True}) as call, \
+                    patch.object(job, "collect") as collect:
+                with self.assertRaisesRegex(c.Hold, "already_cited"):
+                    job.run()
+            call.assert_called_once()
+            self.assertEqual(call.call_args.args[0], "duplicate_pre")
+            collect.assert_not_called()
+
     def test_evidence(self):
         body = "Introduction. The treatment effect did not reach significance. Results."
         packet = dict(body_markdown=body)

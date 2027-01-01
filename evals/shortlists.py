@@ -179,7 +179,7 @@ REGISTRATION = re.compile(
 )
 
 
-def clean(row, body, words):
+def clean(row, body, words, *, strip_p_values=False):
     """Only expand an exact subject defined by the article. Leave ambiguity visible."""
     text = row["text"]
     if row["kind"] != "Limitation":
@@ -208,7 +208,7 @@ def clean(row, body, words):
     if match := re.search(r" (\[\d{1,3}(?:[,– -]+\d{1,3})*\])(?=[.!?]?$)", text):
         if match[1] in row.get("markers", []) and match[1] in row["quote"]:
             text = text[: match.start()] + text[match.end() :]
-    if re.search(r"\bsignificant(?:ly)?\b", text, re.I):
+    if strip_p_values and re.search(r"\bsignificant(?:ly)?\b", text, re.I):
         text = re.sub(r" \([pP]\s*(?:=|<|>|≤|≥)\s*0?\.\d+\)(?=[.!?]?$)", "", text)
     subject = row["subject"].strip()
     if (
@@ -270,7 +270,15 @@ def clean(row, body, words):
 
 
 def apply(
-    doc, body, *, ranking="current", limit=None, cleanup=False, score=local_score
+    doc,
+    body,
+    *,
+    ranking="current",
+    limit=None,
+    cleanup=False,
+    strip_p_values=False,
+    strict_clef=False,
+    score=local_score,
 ):
     if ranking == "current" and limit is None and not cleanup:
         return doc
@@ -279,12 +287,14 @@ def apply(
     if cleanup:
         words = vocabulary(body)
         for row in items:
-            clean(row, body, words)
+            clean(row, body, words, strip_p_values=strip_p_values)
     scores = None
     if ranking in SCORED:
         try:
             scores = probabilities(items, score)
         except (ValueError, OSError, HTTPException, KeyError, TypeError):
+            if strict_clef:
+                raise
             report.update(
                 used="position",
                 fallback="Clef unavailable or invalid. Used position for the entire paper.",

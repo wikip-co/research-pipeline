@@ -127,4 +127,13 @@ elif [[ "$MODE" == draft && -z "$REVIEWED" ]]; then
 fi
 export RESEARCH_BACKGROUND_ONLY="$BACKGROUND_ONLY"
 export RESEARCH_REVIEW_DIR="$REVIEWED" RESEARCH_APPROVED_PDF="$SHARE"
+if [[ "${RESEARCH_LOCK_HELD:-0}" != 1 ]]; then
+  LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/research-autopilot.lock"
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then
+    echo "Another research run holds the inference lock ($LOCK_FILE)." >&2
+    exit 1
+  fi
+  export RESEARCH_LOCK_HELD=1
+fi
 exec python3 "$(dirname "$(readlink -f "$0")")/../lib/controller.py" "$MODE" "$URL"

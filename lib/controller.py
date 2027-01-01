@@ -131,9 +131,13 @@ def local_json(instructions, data, max_tokens=1800, *, schema=None):
         payload["response_format"] = {
             "type": "json_schema", "json_schema": {"name": "revision", "strict": True, "schema": schema},
         }
-    conn = HTTPConnection("127.0.0.1", 8080, timeout=240)
+    base = urlsplit(os.getenv("LOCAL_LLM_BASE_URL", "http://127.0.0.1:8080/v1"))
+    host = base.hostname or "127.0.0.1"
+    port = base.port or (443 if base.scheme == "https" else 80)
+    prefix = base.path.rstrip("/")
+    conn = HTTPConnection(host, port, timeout=240)
     try:
-        conn.request("POST", "/v1/chat/completions", json.dumps(payload), {"Content-Type": "application/json"})
+        conn.request("POST", f"{prefix}/chat/completions" if prefix else "/v1/chat/completions", json.dumps(payload), {"Content-Type": "application/json"})
         response = conn.getresponse()
         if response.status != 200:
             raise Hold("verification_unavailable")
@@ -255,7 +259,8 @@ class Job:
                            draft_mode=os.getenv("RESEARCH_DRAFT_MODE","standard"))]
         if self.clef not in {"auto", "required", "off"} or self.receipt.exists():
             raise ValueError("Invalid decision mode or existing receipt")
-        os.environ.update(LOCAL_LLM_BASE_URL="http://127.0.0.1:8080/v1", NO_PROXY="127.0.0.1",
+        os.environ.setdefault("LOCAL_LLM_BASE_URL", "http://127.0.0.1:8080/v1")
+        os.environ.update(NO_PROXY="127.0.0.1",
                           LOCAL_LLM_MODEL=os.getenv("LOCAL_LLM_MODEL") or "qwen4-35b-a3b")
 
     def call(self, name, *args, timeout=400):
@@ -323,7 +328,7 @@ class Job:
         if urlsplit(self.url).scheme not in {"https", "http"} or not urlsplit(self.url).hostname:
             raise Hold("invalid_url")
         if title and re.match(r"^\s*\[?(?:retracted|withdrawn|retraction)\b", title, re.I):
-            raise Hold("withdrawal_review")
+            raise Hold("retraction")
         if self.reviewed:
             prior = json.loads((self.reviewed / "packet.json").read_text())
             check_source(prior)
@@ -353,7 +358,7 @@ class Job:
                 raise Hold("scope_review")
             self.scope_pending = True
         if self.reviewed:
-            if prior["doi"] != doi or self.url != prior["url"]:
+            if prior["doi"].casefold() != doi.casefold() or self.url != prior["url"]:
                 raise Hold("identity_review")
             article["coverage"] = prior.get("coverage")
             article["archive_sha256"] = prior["archive_sha256"]
@@ -483,7 +488,7 @@ class Job:
             raise Hold("identity_review")
         body = self.root / f"article{suffix}.txt"
         verification = self.call("verify"+suffix, "source-archiver", "verify", meta, "--text-out", body)
-        if verification["coverage"] == "abstract" and metadata["title"] != article["title"]:
+        if verification["coverage"] == "abstract" and normalized(metadata["title"]).casefold() != normalized(article["title"]).casefold():
             raise Hold("identity_review")
         if verification["coverage"] not in {"full", "abstract"}:
             raise Hold("partial_source")
@@ -502,6 +507,11 @@ class Job:
             self.url = article["url"]
             check_source(article)
         else:
+            known_doi = os.getenv("RESEARCH_INPUT_DOI", "").strip()
+            if known_doi and not self.reviewed:
+                wiki_pre = ["markdown-wiki-tools", "--repo", self.repo, "--domain", self.domain]
+                if self.call("duplicate_pre", *wiki_pre, "check-ref", known_doi)["exists"]:
+                    raise Hold("already_cited")
             article, meta = self.collect()
         if meta:
             body, verification = self.verify_archive(article, meta)

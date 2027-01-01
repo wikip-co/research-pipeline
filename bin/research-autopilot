@@ -320,7 +320,7 @@ if [[ "$FETCH_LIMIT" -lt 100 ]]; then
 fi
 
 # A growing hold ledger should not starve all candidates beyond the first page.
-EXTRA="$(awk -v now="$(date +%s)" '$4 == "retraction" || $5 > now {seen[$2]=1} END {print length(seen)}' "$DECISIONS")"
+EXTRA="$(awk -F '\t' -v now="$(date +%s)" '$4 == "retraction" || $5 > now {seen[$2]=1} END {print length(seen)}' "$DECISIONS")"
 FETCH_LIMIT=$((FETCH_LIMIT + EXTRA))
 QUERY_CMD=(scholar-alerts articles --status selected --unprocessed --limit "$FETCH_LIMIT")
 if [[ "$OPEN_ACCESS_ONLY" -eq 1 ]]; then
@@ -355,7 +355,7 @@ elif [[ "${RESEARCH_TRIAGE_BACKEND:-off}" != off && "$TOTAL_FETCHED" != 0 ]]; th
         *) busy=1 ;;
       esac
     done
-    for port in 8080 8081 8082 8090 8091 8095; do
+    for port in 8080 8081 8082 8083 8090 8091 8095; do
       if curl --noproxy '*' -s --max-time 2 "http://127.0.0.1:$port/health" >/dev/null; then busy=1; fi
     done
     if [[ "$busy" == 0 ]]; then
@@ -389,10 +389,18 @@ if [[ "$PRINT_PLAN_ONLY" -eq 0 ]]; then
       [[ "${RESEARCH_CLEF_MODE:-auto}" != required ]] || exit 1
     else
       systemctl --user start clef2-llm.service
+      clef_ready=0
       for _ in {1..30}; do
-        if curl -fsS --max-time 2 http://127.0.0.1:8090/health 2>/dev/null | grep -q '"ok"'; then break; fi
+        if curl -fsS --max-time 2 http://127.0.0.1:8091/health 2>/dev/null | grep -q '"ok"'; then
+          clef_ready=1
+          break
+        fi
         sleep 1
       done
+      if [[ "$clef_ready" -eq 0 ]]; then
+        echo "Clef-2 failed to become healthy at http://127.0.0.1:8091/health." >&2
+        [[ "${RESEARCH_CLEF_MODE:-auto}" != required ]] || exit 1
+      fi
     fi
   fi
 fi
@@ -405,6 +413,7 @@ SKIPPED_COOLDOWN_COUNT=0
 FAILED_COUNT=0
 SKIP_COUNT=0
 BATCH_STATUS=0
+STOPPED_EARLY=0
 
 mark_confirmed() {
   if ! scholar-alerts mark-processed --article-key "$1" | jq -e '.ok == true and (.result.updated | numbers | . > 0)' >/dev/null; then
@@ -452,10 +461,12 @@ stream_candidates() {
 while IFS= read -r row; do
   if [[ "$PUBLISHED_COUNT" -ge "$MAX_PER_RUN" ]]; then
     echo "Reached MAX_PER_RUN=$MAX_PER_RUN."
+    STOPPED_EARLY=1
     break
   fi
   if [[ "$ATTEMPTED_COUNT" -ge "$MAX_ATTEMPTS" ]]; then
     echo "Reached MAX_ATTEMPTS=$MAX_ATTEMPTS."
+    STOPPED_EARLY=1
     break
   fi
 
@@ -464,6 +475,7 @@ while IFS= read -r row; do
     if [[ "$open_now" -ge "$MAX_OPEN_PRS" ]]; then
       echo "Reached MAX_OPEN_PRS ($open_now >= $MAX_OPEN_PRS). Stopping."
       echo "- **Backpressure stop:** open PRs reached $open_now / $MAX_OPEN_PRS." >> "$DIGEST_FILE"
+      STOPPED_EARLY=1
       break
     fi
   fi
@@ -545,7 +557,7 @@ while IFS= read -r row; do
   ARTICLE_DIR="$(mktemp -d "$RUN_LOG_DIR/$SAFE_KEY.XXXXXXXX")"
   RECEIPT="$ARTICLE_DIR/receipt.json"
   rc=0
-  RESEARCH_MAX_OPEN_PRS="$MAX_OPEN_PRS" RESEARCH_INPUT_TITLE="$TITLE" RESEARCH_INPUT_DOI="$DOI" RESEARCH_ARTICLE_DIR="$ARTICLE_DIR" RESEARCH_PUBLISH_RECEIPT="$RECEIPT" "${RUN_CMD[@]}" >"$ARTICLE_LOG" 2>&1 || rc=$?
+  RESEARCH_LOCK_HELD=1 RESEARCH_MAX_OPEN_PRS="$MAX_OPEN_PRS" RESEARCH_INPUT_TITLE="$TITLE" RESEARCH_INPUT_DOI="$DOI" RESEARCH_ARTICLE_DIR="$ARTICLE_DIR" RESEARCH_PUBLISH_RECEIPT="$RECEIPT" "${RUN_CMD[@]}" >"$ARTICLE_LOG" 2>&1 || rc=$?
   if [[ "$MODE" == "publish" ]]; then
     if PR_URL="$(verify_draft "$RECEIPT" 2>/dev/null)"; then
       PUBLISHED_COUNT=$((PUBLISHED_COUNT + 1))
@@ -590,7 +602,7 @@ while IFS= read -r row; do
 done < <(stream_candidates)
 # An early stop can close the pipe. A failure before reaching the budget needs attention.
 producer_pid=$!
-if ! wait "$producer_pid" && [[ "$PUBLISHED_COUNT" -lt "$MAX_PER_RUN" && "$ATTEMPTED_COUNT" -lt "$MAX_ATTEMPTS" ]]; then
+if ! wait "$producer_pid" && [[ "$STOPPED_EARLY" -eq 0 && "$PUBLISHED_COUNT" -lt "$MAX_PER_RUN" && "$ATTEMPTED_COUNT" -lt "$MAX_ATTEMPTS" ]]; then
   echo "Candidate stream interrupted" >&2
   BATCH_STATUS=1
 fi

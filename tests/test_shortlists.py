@@ -340,7 +340,7 @@ class ReviewChecks(unittest.TestCase):
 
         example = row("The study observed no difference in this outcome.")
         for title, attempts in [
-            ("Magnesium in silicate glasses", 0),
+            ("Magnesium in ceramic composite materials", 0),
             ("Unrelated topic", 0),
             ("Magnesium intake", 1),
         ]:
@@ -384,7 +384,7 @@ class ReviewChecks(unittest.TestCase):
             ),
             (
                 "The difference was not statistically significant (p = 0.82).",
-                "The difference was not statistically significant.",
+                "The difference was not statistically significant (p = 0.82).",
             ),
             (
                 "The difference was observed (p = 0.82).",
@@ -400,6 +400,26 @@ class ReviewChecks(unittest.TestCase):
             self.assertEqual(i["text"], expected)
             self.assertEqual(i["quote"], text)
             self.assertEqual(i["markers"], ["[88]"])
+        # Opt-in p-value stripping still works when explicitly requested.
+        p_row = row("The difference was not statistically significant (p = 0.82).")
+        sl.apply({"items": [p_row]}, p_row["text"], cleanup=True, strip_p_values=True)
+        self.assertEqual(p_row["text"], "The difference was not statistically significant.")
+
+    def test_prompt_defines_all_kinds_including_limitation(self):
+        for kind in statements.KINDS:
+            self.assertIn(kind, statements.PROMPT)
+
+    def test_strict_clef_raises_on_outage(self):
+        doc = {"items": [row("First"), row("Second", 15)]}
+        with self.assertRaises(OSError):
+            sl.apply(
+                doc,
+                "",
+                ranking="clef",
+                limit=1,
+                strict_clef=True,
+                score=lambda _q: (_ for _ in ()).throw(OSError("down")),
+            )
 
     def test_retry_avoids_aims_advice_and_unsupported_formulations(self):
         import re, reading_checks as rc

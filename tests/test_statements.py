@@ -134,8 +134,16 @@ References
             "Grape seed proanthocyanidins (GSPs) were studied. Aortic blood (AB) differs from active baseline (AB)."
         )
         self.assertEqual(terms["GSPs"], "grape seed proanthocyanidins")
-        self.assertEqual(terms["GSP"], terms["GSPs"])
+        self.assertEqual(terms["GSP"], "grape seed proanthocyanidin")
         self.assertNotIn("AB", terms)
+
+    def test_declaration_only_conclusion_never_inverts_offsets(self):
+        raw = "Conclusion\nThe authors declare no conflict of interest.\n"
+        body = st.controller.normalized(raw)
+        packet = dict(body_markdown=body, coverage="full")
+        spans = list(st.sections(raw, packet))
+        for _sec, left, end in spans:
+            self.assertLessEqual(left, end)
 
     def test_direct_preserves_scope_modality_and_negation(self):
         for rest in (

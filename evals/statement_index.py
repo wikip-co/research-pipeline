@@ -22,8 +22,14 @@ def fingerprint(obj):
     return hashlib.sha256(pack(obj).encode()).hexdigest()
 
 
-def read_desk(path):
-    """One read-only snapshot. Verify the referenced packets before accepting any edits."""
+def read_desk(path, *, only_kept=False, errors=None):
+    """One read-only snapshot. Verify the referenced packets before accepting any edits.
+
+    When only_kept=True, extracts with no latest keep decision are skipped so an
+    unrelated broken/moved zero-keep sample does not block composition.
+    When errors is a list, per-source verification failures are appended to it
+    instead of aborting healthy sources.
+    """
     bundles = []
     with closing(
         sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
@@ -31,6 +37,19 @@ def read_desk(path):
         desk.execute("PRAGMA trusted_schema=OFF")
         desk.execute("BEGIN")
         for card, raw in desk.execute("SELECT card,doc FROM extracts ORDER BY card"):
+            history = [
+                (v, i, json.loads(data), created)
+                for v, i, data, created in desk.execute(
+                    "SELECT id,ordinal,data,created FROM statement_edits WHERE card=? ORDER BY id",
+                    (card,),
+                )
+            ]
+            if only_kept:
+                latest = {}
+                for v, i, data, _ in history:
+                    latest[i] = data
+                if not any(d.get("choice") == "keep" for d in latest.values()):
+                    continue
             if card < 0:
                 row = desk.execute(
                     "SELECT path,NULL FROM samples WHERE id=?", (-card,)
@@ -40,20 +59,28 @@ def read_desk(path):
                     "SELECT path,digest FROM cards WHERE id=?", (card,)
                 ).fetchone()
             if not row:
+                if errors is not None:
+                    errors.append({"card": card, "error": "Orphaned extract"})
+                    continue
                 raise ValueError("Orphaned extract")
             folder = Path(row[0])
             doc = json.loads(raw)
-            packet = verified(folder, doc)
-            if card >= 0 and row[1] != doc["digest"]:
-                raise ValueError("Changed card digest")
-            receipt = json.loads((folder / "verify.json").read_bytes())["result"]
-            history = [
-                (v, i, json.loads(data), created)
-                for v, i, data, created in desk.execute(
-                    "SELECT id,ordinal,data,created FROM statement_edits WHERE card=? ORDER BY id",
-                    (card,),
-                )
-            ]
+            try:
+                packet = verified(folder, doc)
+                if card >= 0 and row[1] != doc["digest"]:
+                    raise ValueError("Changed card digest")
+                receipt = json.loads((folder / "verify.json").read_bytes())["result"]
+            except Exception as exc:  # noqa: BLE001
+                if errors is not None:
+                    errors.append(
+                        {
+                            "card": card,
+                            "doi": doc.get("doi", ""),
+                            "error": str(exc) or type(exc).__name__,
+                        }
+                    )
+                    continue
+                raise
             bundles.append(
                 (
                     card,
@@ -63,7 +90,7 @@ def read_desk(path):
                     history,
                 )
             )
-        if (
+        if not only_kept and errors is None and (
             sum(len(b[4]) for b in bundles)
             != desk.execute("SELECT count(*) FROM statement_edits").fetchone()[0]
         ):
