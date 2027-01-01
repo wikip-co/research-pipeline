@@ -237,3 +237,27 @@ class TopicPaths(unittest.TestCase):
         self.assertEqual(
             len(index.outlines([first, second])["by_subject"]["ginger"]), 2
         )
+
+
+class EmptyAudit(unittest.TestCase):
+    def test_only_bound_abstract_passages_survive(self):
+        from audit_empty import recover
+
+        text = "The effect was not observed in rats after treatment."
+        p = dict(title="A test", coverage="abstract", body_markdown=text)
+        answer = dict(
+            topic="Outcome", subject="Tea", kind="Finding", text=text, first=0, last=0
+        )
+
+        def reply(prompt, payload, **kw):
+            self.assertEqual(payload["lines"], {0: text})
+            return {"statements": [answer, answer, answer | {"last": 1}]}
+
+        audit = recover(text, p, reply)
+        self.assertEqual(audit["rejected"], 1)
+        self.assertEqual([x["quote"] for x in audit["items"]], [text])
+        with self.assertRaises(ValueError):
+            recover("Changed", p, reply)
+        self.assertFalse(
+            recover("Tiny", p | {"body_markdown": "Tiny"}, self.fail)["items"]
+        )

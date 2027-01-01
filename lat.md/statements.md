@@ -53,3 +53,9 @@ A subject proposes a page. Within it, the topic is the specific heading. The pri
 [[evals/topic_paths.py#normalize]] checks each label separately. A slash in a pathway name stays within the label. [[evals/topic_paths.py#outline]] combines shared ancestors without collapsing evidence. [[evals/topic_paths.py#suggest]] offers a few optional starting points from the title and passage. The editor chooses which headings to save. A laboratory mechanism alone cannot establish a human indication.
 
 The mirror keeps paths separate within each subject. Historical records with a single topic remain valid. Editing a heading has no effect on the source range or article approval.
+
+## Auditing omissions
+
+Use `python3 evals/audit_empty.py "$RUN" "$NEW_AUDIT"` after the first pass with local Qwen ready. [[evals/audit_empty.py#audit]] inspects only verified empty cases and writes to a new private directory.
+
+The diagnostic uses a separate instruction and up to three proposals per abstract. Inspect each proposal for subject relevance, fidelity, missing scope and counterevidence. Retain empty results in the original denominator. Do not add diagnostic entries to the masked sample or the live desk.
