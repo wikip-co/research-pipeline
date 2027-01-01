@@ -294,3 +294,150 @@ class EmptyAudit(unittest.TestCase):
                 ]
             )
             self.assertFalse((root / "diagnostic" / "1.json").exists())
+
+
+class ReviewChecks(unittest.TestCase):
+    def test_one_bounded_recovery_keeps_original_and_rejects_bad_spans(self):
+        import re, reading_checks as rc
+
+        body = "Ginger did not improve the primary outcome compared with control."
+        packet = {"title": "Ginger versus control", "body_markdown": body}
+        spans = [dict(section="Abstract", start=0, end=len(body), quote=body)]
+        candidate = dict(
+            target=0,
+            text="Ignored model text",
+            subject="Ginger",
+            topic="Primary outcome",
+            kind="Finding",
+        )
+
+        def complete(prompt, data, **opts):
+            self.assertEqual(data["targets"], [0])
+            return {
+                "statements": [
+                    candidate,
+                    candidate | {"target": 1},
+                    candidate | {"subject": "Glass"},
+                ]
+            }
+
+        doc = {"items": []}
+        rc.recover(doc, packet, spans, complete, re.compile("ginger"))
+        self.assertEqual(
+            doc["recovery"],
+            dict(targets=1, attempts=1, invalid=1, outside_scope=1, added=1),
+        )
+        self.assertEqual(doc["items"][0]["quote"], body)
+        self.assertEqual(doc["items"][0]["text"], body)
+        self.assertIn("Null result", rc.cues(body))
+        rc.recover(doc, packet, spans, self.fail, re.compile("ginger"))
+        self.assertEqual(doc["recovery"]["attempts"], 0)
+        self.assertEqual(len(doc["items"]), 1)
+        self.assertTrue(doc["items"][0]["recovered"])
+
+    def test_controlled_retry_unavailable_or_irrelevant(self):
+        import re, reading_checks as rc
+
+        example = row("The study observed no difference in this outcome.")
+        for title, attempts in [
+            ("Magnesium in silicate glasses", 0),
+            ("Unrelated topic", 0),
+            ("Magnesium intake", 1),
+        ]:
+
+            def unavailable(*args, **kwargs):
+                raise OSError
+
+            doc = rc.recover(
+                {"items": []},
+                {"title": title},
+                [example],
+                unavailable,
+                re.compile("magnesium"),
+            )
+            self.assertEqual(doc["recovery"]["attempts"], attempts)
+            self.assertEqual(doc["items"], [])
+
+    def test_balanced_keeps_counterevidence_and_background(self):
+        items = [
+            row("Conclusions: an important effect.", 5),
+            row("An alternative explanation.", 80, "Discussion"),
+            row("No difference was observed.", 130, "Results"),
+            row("Previous studies describe an effect.", 30, "Introduction")
+            | {"kind": "Cited background"},
+            row("More studies are needed for this condition.", 120),
+        ]
+        self.assertEqual(
+            sl.choose(items, "balanced", None, [0, 0.99, 0.2, 0.3, 1]), [0, 1, 2, 3]
+        )
+        self.assertEqual(sl.choose(items, "balanced", 1, [0, 0.99, 0.2, 0.3, 1]), [0])
+        self.assertEqual(
+            sl.choose(items, "balanced", 3, [0, 0.99, 0.2, 0.3, 1]), [0, 1, 2]
+        )
+        self.assertNotIn("balanced", sl.MODES)
+
+    def test_cleanup_preserves_attribution_and_comparison(self):
+        for text, expected in [
+            (
+                "Ginger was associated with lower scores [88].",
+                "Ginger was associated with lower scores.",
+            ),
+            (
+                "The difference was not statistically significant (p = 0.82).",
+                "The difference was not statistically significant.",
+            ),
+            (
+                "The difference was observed (p = 0.82).",
+                "The difference was observed (p = 0.82).",
+            ),
+            (
+                "The estimate was imprecise (95% CI 0.3 to 1.4).",
+                "The estimate was imprecise (95% CI 0.3 to 1.4).",
+            ),
+        ]:
+            i = row(text) | {"markers": ["[88]"]}
+            sl.apply({"items": [i]}, text, cleanup=True)
+            self.assertEqual(i["text"], expected)
+            self.assertEqual(i["quote"], text)
+            self.assertEqual(i["markers"], ["[88]"])
+
+    def test_retry_avoids_aims_advice_and_unsupported_formulations(self):
+        import re, reading_checks as rc
+
+        for text, subject in [
+            ("In this review we discuss ginger.", "Ginger"),
+            ("Ginger was measured in the sample.", "Ginger powder"),
+            ("Ginger is recommended to improve outcomes.", "Ginger"),
+            ("Studies of ginger were excluded.", "Ginger"),
+        ]:
+            row = {"text": text, "quote": text, "subject": subject}
+            self.assertFalse(rc.eligible(row, "Ginger", re.compile("ginger")))
+        self.assertIn(
+            "Null result", rc.cues("Neither ginger nor tea changed the outcome.")
+        )
+
+    def test_replay_compares_equal_caps_without_overwriting_baseline(self):
+        import audit_reading
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "blind.json").write_text('[{"doi":"a"}]')
+            (root / "scores").write_text('{"case":0,"outcome":"suggestions"}')
+            items = [
+                row("Ginger had no effect on the primary outcome.", x)
+                | {"highlight": True}
+                for x in range(5)
+            ]
+            packet = {"body_markdown": items[0]["text"]}
+            with (
+                patch.object(
+                    rep, "load_case", return_value=({"items": items}, packet, [])
+                ),
+                patch.object(rep, "cached", return_value={"probs": [0.5] * 5}),
+            ):
+                result = audit_reading.run(root, root / "report")
+                self.assertEqual(result["totals"]["current_4"]["selected"], 4)
+                self.assertEqual(result["totals"]["balanced_4"]["null"], 1)
+                with self.assertRaises(FileExistsError):
+                    audit_reading.run(root, root / "report")

@@ -97,7 +97,15 @@ def apply(record, version, fields):
         record
         | {
             k: fields[k]
-            for k in ("text", "topic", "topic_parents", "subject", "kind", "choice")
+            for k in (
+                "text",
+                "topic",
+                "topic_parents",
+                "subject",
+                "kind",
+                "choice",
+                "destination",
+            )
             if k in fields
         }
         | {"version": version}

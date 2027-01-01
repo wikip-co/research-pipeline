@@ -139,7 +139,7 @@ def main():
     shortlists.arguments(parser)
     args = parser.parse_args()
     reading = shortlists.options(args)
-    if not args.sections and (args.ranking != "current" or args.limit or args.cleanup or args.recover_abstracts):
+    if not args.sections and (args.ranking != "current" or args.limit or args.cleanup or args.recover_abstracts or args.second_look):
         parser.error("Reading options require --sections")
     scored = args.ranking in shortlists.SCORED
     if scored and args.clef == "off":

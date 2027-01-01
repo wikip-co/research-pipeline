@@ -709,7 +709,8 @@ def build(folder, complete, **reading):
         raise ValueError("Unverified capture")
     raw = (folder / "article.txt").read_text()
     body = packet["body_markdown"]
-    recover = reading.pop("recover_abstracts", False)
+    second = reading.pop("second_look", False)
+    recover = reading.pop("recover_abstracts", False) or second
     spans = list(collect(raw, packet, recover_abstracts=recover))
     seen = set()
     items = []
@@ -722,7 +723,7 @@ def build(folder, complete, **reading):
                 rejected += 1
                 continue
             key = re.sub(r"\W+", "", row["text"].casefold())
-            if reading.get("cleanup"):
+            if reading.get("cleanup") or second or reading.get("ranking") == "balanced":
                 # Preserve different subjects, endpoints, signs, doses and evidence.
                 key = tuple(
                     row[k] for k in ("subject", "topic", "kind", "text", "start", "end")
@@ -741,6 +742,10 @@ def build(folder, complete, **reading):
         ),
         body,
     )
+    if second:
+        from reading_checks import recover as second_pass
+
+        second_pass(doc, packet, spans, complete, page_terms())
     if not doc["items"] and (lead := abstract_lead(packet, spans)):
         doc["items"].append(lead)
     if recover:

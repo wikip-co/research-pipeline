@@ -48,6 +48,7 @@ def measure(folder, complete=local_json, **reading):
         coverage=packet["coverage"],
         inspected=doc["inspected"],
         invalid=doc["rejected"],
+        **({"recovery": dict(doc["recovery"])} if "recovery" in doc else {}),
         subjects=len({i["subject"].casefold() for i in items}),
         count=len(items),
         highlighted=sum(i["highlight"] for i in items),
@@ -73,6 +74,7 @@ def main():
         if args.ranking != "current"
         or args.limit
         or args.cleanup
+        or args.second_look
         or args.recover_abstracts
         else {}
     )
@@ -99,7 +101,9 @@ def main():
             result = dict(outcome=capture["outcome"])
         elif (work / "metrics.json").exists():
             result = json.loads((work / "metrics.json").read_text())
-            if result.get("reading", {}) != requested:
+            if {k: v for k, v in result.get("reading", {}).items() if v} != {
+                k: v for k, v in requested.items() if v
+            }:
                 raise ValueError("Reading options changed. Use a fresh private batch.")
         else:
             work.mkdir(mode=0o700)
