@@ -199,3 +199,41 @@ class Reading(unittest.TestCase):
             self.assertEqual(len({r["doi"] for r in rows}), 10)
             self.assertEqual(len({(r["coverage"], key[r["id"]]) for r in rows}), 10)
             self.assertTrue(all("lists" not in r for r in rows))
+
+
+class TopicPaths(unittest.TestCase):
+    def test_suggest_scope_and_keep_signaling_slashes(self):
+        from topic_paths import suggest, outline
+
+        item = row("Activity was reported in hypoxic PC12 cells.")
+        self.assertEqual(
+            suggest("Brain injury model", item), ["Nerve damage", "Oxygen deprivation"]
+        )
+        self.assertEqual(suggest("Other study", item), ["Oxygen deprivation"])
+        self.assertEqual(suggest("Brain injury model", row("Unrelated body.")), [])
+        tree = list(
+            outline(
+                [
+                    (["Brain", "Oxygen deprivation", "PI3K/Akt/mTOR"], 1),
+                    (["Brain"], 2),
+                    (["brain", "Oxygen deprivation", "Autophagy"], 3),
+                ]
+            )
+        )
+        self.assertEqual(
+            tree,
+            [
+                (0, "Brain", [2]),
+                (1, "Oxygen deprivation", []),
+                (2, "PI3K/Akt/mTOR", [1]),
+                (2, "Autophagy", [3]),
+            ],
+        )
+
+    def test_mirror_keeps_two_placements_for_one_leaf(self):
+        old = dict(row("A finding."), doi="paper", choice="keep")
+        first = index.apply(old, 1, old | {"topic_parents": ["Liver"]})
+        second = index.apply(old, 2, old | {"topic_parents": ["Kidney"]})
+        self.assertEqual(
+            len(index.outlines([first, second])["by_subject"]["ginger"]), 2
+        )

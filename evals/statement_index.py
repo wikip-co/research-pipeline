@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 from paired_statements import verified
+import topic_paths
 
 
 def pack(obj):
@@ -89,11 +90,14 @@ def apply(record, version, fields):
         for k in ("subject", "topic", "text")
     ):
         raise ValueError("Missing editorial fields")
+    topic_paths.normalize(
+        fields.get("topic_parents", record.get("topic_parents", [])), fields["topic"]
+    )
     return (
         record
         | {
             k: fields[k]
-            for k in ("text", "topic", "subject", "kind", "choice")
+            for k in ("text", "topic", "topic_parents", "subject", "kind", "choice")
             if k in fields
         }
         | {"version": version}
@@ -242,9 +246,10 @@ def outlines(rows, proposals=False, *, group=False):
         if item["choice"] != "keep" and not (proposals and item["choice"] == "pending"):
             continue
         subject = item["subject"].strip().casefold()
-        topic = item["topic"].strip().casefold()
+        *parents, topic = [label.casefold() for label in topic_paths.path(item)]
         if group:
             topic = heading(topic)
+        topic = " › ".join([*parents, topic])
         papers.setdefault(item["doi"], []).append(item)
         subjects.setdefault(subject, {}).setdefault(topic, []).append(item)
     return {"by_paper": papers, "by_subject": subjects}

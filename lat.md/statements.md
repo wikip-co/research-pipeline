@@ -45,3 +45,11 @@ Run `python3 evals/replication.py "$RUN" "$NEW_OUTPUT" --score --seed 1 --per-me
 Each method uses the same candidate pool. The first three current highlights, position and Clef lists have equal budgets. The union and adaptive coverage lists test the cost of extra reading. Counts of overlapping final abstract sentences measure structural reach. They cannot establish a correct paraphrase or an important finding.
 
 [[evals/replication.py#stage]] assigns a single list to each selected article. The example requests two abstracts and two full papers for each method. Articles without candidates for every method are ineligible for human assignment and remain in the intake counts. List length can provide a clue to the method. Use the separate replication round in the review desk.
+
+## Hierarchical topics
+
+A subject proposes a page. Within it, the topic is the specific heading. The private review record can add up to three broader headings in `topic_parents`, in order from broad to narrow.
+
+[[evals/topic_paths.py#normalize]] checks each label separately. A slash in a pathway name stays within the label. [[evals/topic_paths.py#outline]] combines shared ancestors without collapsing evidence. [[evals/topic_paths.py#suggest]] offers a few optional starting points from the title and passage. The editor chooses which headings to save. A laboratory mechanism alone cannot establish a human indication.
+
+The mirror keeps paths separate within each subject. Historical records with a single topic remain valid. Editing a heading has no effect on the source range or article approval.
