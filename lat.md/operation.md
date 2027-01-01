@@ -26,6 +26,8 @@ Supply blind.json, the ordered scores from section_batch, batch/caseNNN/sections
 
 ## Heading review
 
-On a new private mirror add `--group-topics` to normalize simple heading variants within a subject. [[evals/statement_index.py#heading]] leaves every original record intact. Add `--suggest-topics` in an environment with the pinned local biomedical encoder and its dependencies for a separate list of nearby headings. [[evals/statement_index.py#nearby]] returns up to five pairs per subject. Similar headings may describe different populations, treatments or outcomes. Inspect the evidence before organizing them together.
+On a new private mirror add `--group-topics` to normalize simple heading variants within a subject. [[evals/statement_index.py#heading]] leaves every original record intact.
+
+Add `--suggest-topics` in an environment with the pinned local biomedical encoder and its dependencies for a separate list of nearby headings. [[evals/statement_index.py#nearby]] returns up to five pairs per subject. Similar headings may describe different populations, treatments or outcomes. Inspect the evidence before organizing them together.
 
 See [[statements|reading options and independent comparison]] for the private evaluation procedure.

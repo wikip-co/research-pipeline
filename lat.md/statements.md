@@ -16,7 +16,9 @@ The controller in [[lib/controller.py#check_source]] handles source eligibility 
 
 ## Comparing reading lists
 
-Use the reading options on a new private extraction. With no options the existing highlighting and wording stay in place. For example, run `python3 evals/intake.py "$SNAPSHOT" "$NEW_RUN" --sections --ranking hybrid --clef required` with the configured environment and local services ready.
+Use the reading options on a new private extraction. With no options the existing highlighting and wording stay in place.
+
+For example, run `python3 evals/intake.py "$SNAPSHOT" "$NEW_RUN" --sections --ranking hybrid --clef required` with the configured environment and local services ready.
 
 [[evals/shortlists.py#choose]] returns original ordinals. The desk sorts the highlights for display and saves against the original candidate. All suggestions remain available, including entries with expansion warnings.
 
@@ -36,7 +38,9 @@ Use `--recover-abstracts` to try [[evals/statements.py#archived_abstract]] on fu
 
 ## Independent comparison
 
-Start from an ordered, unmodified section batch in a private directory. Run `python3 evals/replication.py "$RUN" "$NEW_OUTPUT" --score --seed 1 --per-method-per-coverage 2` with local Clef ready. [[evals/replication.py#run]] validates the source receipts and selection counts. Keep the score files, method key, tasks and captures private. To replay without the model, copy just the numeric score files into a fresh output directory and omit `--score`.
+Start from an ordered, unmodified section batch in a private directory.
+
+Run `python3 evals/replication.py "$RUN" "$NEW_OUTPUT" --score --seed 1 --per-method-per-coverage 2` with local Clef ready. [[evals/replication.py#run]] validates the source receipts and selection counts. Keep the score files, method key, tasks and captures private. To replay without the model, copy just the numeric score files into a fresh output directory and omit `--score`.
 
 Each method uses the same candidate pool. The first three current highlights, position and Clef lists have equal budgets. The union and adaptive coverage lists test the cost of extra reading. Counts of overlapping final abstract sentences measure structural reach. They cannot establish a correct paraphrase or an important finding.
 
