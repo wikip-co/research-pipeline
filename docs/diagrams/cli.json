@@ -29,65 +29,57 @@
   "nodes": [
     {
       "id": "n0",
-      "label": "Shell commands",
+      "label": "research-test",
       "icon": "programming.language.Bash",
-      "description": "Select a run mode"
+      "description": "URL, backlog or --replay"
     },
     {
       "id": "n1",
-      "label": "research-test",
+      "label": "research-autopilot",
       "icon": "programming.language.Bash",
-      "description": "Run one paper"
+      "description": "Flock batch & PR cap"
     },
     {
       "id": "n2",
-      "label": "research-autopilot",
-      "icon": "programming.language.Bash",
-      "description": "Process selected alerts"
+      "label": "evals/intake.py",
+      "icon": "programming.language.Python",
+      "description": "Private --sections capture"
     },
     {
       "id": "n3",
-      "label": "Single URL",
-      "icon": "digitalocean.network.Domain",
-      "description": "Supply an article"
+      "label": "evals/exp0033.py",
+      "icon": "programming.language.Python",
+      "description": "Unseen 3-method eval"
     },
     {
       "id": "n4",
-      "label": "Replay packet",
-      "icon": "programming.flowchart.MultipleDocuments",
-      "description": "Reuse saved evidence"
+      "label": "Controller job",
+      "icon": "custom.workflow.Collectors",
+      "description": "Check-ref, archive & draft"
     },
     {
       "id": "n5",
-      "label": "Bounded queue",
-      "icon": "programming.flowchart.Database",
-      "description": "Limit intake"
+      "label": "Section extractor",
+      "icon": "programming.flowchart.MultipleDocuments",
+      "description": "Statements, glossary & Clef"
     },
     {
       "id": "n6",
-      "label": "Controller job",
-      "icon": "programming.language.Python",
-      "description": "Track processing state"
+      "label": "Receipt, hold or PR",
+      "icon": "azure.general.GlobeSuccess",
+      "description": "Decisions.tsv or draft PR"
     },
     {
       "id": "n7",
-      "label": "Receipt and trace",
-      "icon": "programming.flowchart.Document",
-      "description": "Inspect run outcome"
+      "label": "Private review packets",
+      "icon": "custom.workflow.ReviewBundle",
+      "description": "Suggestions & bootstrap CIs"
     }
   ],
   "edges": [
     {
       "from": "n0",
-      "to": "n1"
-    },
-    {
-      "from": "n0",
-      "to": "n2"
-    },
-    {
-      "from": "n1",
-      "to": "n3"
+      "to": "n4"
     },
     {
       "from": "n1",
@@ -99,7 +91,7 @@
     },
     {
       "from": "n3",
-      "to": "n6"
+      "to": "n5"
     },
     {
       "from": "n4",
@@ -107,10 +99,6 @@
     },
     {
       "from": "n5",
-      "to": "n6"
-    },
-    {
-      "from": "n6",
       "to": "n7"
     }
   ],

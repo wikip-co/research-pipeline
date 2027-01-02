@@ -1,23 +1,31 @@
 flowchart TB
-    n0(["Collect or replay article"])
-    n1{"Usable source and identity?"}
-    n2(["Hold with reason"])
-    n3["Verify archived evidence"]
-    n4["Resolve study and target"]
-    n5{"Supported plan?"}
-    n6(["Prepare reviewable diff"])
-    n7(["Skip or request review"])
+    n0(["Receive URL, alert or replay"])
+    n1{"Already cited (pre-scrape check-ref)?"}
+    n2(["Exit early: already_cited"])
+    n3{"Retracted or identity mismatch?"}
+    n4(["Record hold (permanent if retraction)"])
+    n5["Verify archive hash & coverage"]
+    n6{"Controller draft or private sections?"}
+    n7["Draft & verify quotes (LOCAL_LLM_BASE_URL)"]
+    n8["Extract statements, glossary & Clef-3 shortlist"]
+    n9(["Write reviewable diff or draft PR"])
+    n10(["Save private suggestions & taxonomy leads"])
     n0 --> n1
-    n1 -->|No| n2
-    n1 -->|Yes| n3
-    n3 --> n4
-    n4 --> n5
-    n5 -->|Yes| n6
-    n5 -->|No| n7
+    n1 -->|Yes| n2
+    n1 -->|No| n3
+    n3 -->|Yes| n4
+    n3 -->|No| n5
+    n5 --> n6
+    n6 -->|Controller| n7
+    n6 -->|Private sections| n8
+    n7 --> n9
+    n8 --> n10
     classDef pass fill:#d5f6e6,stroke:#17835e,color:#104f42
     classDef issue fill:#ffe7d8,stroke:#c95628,color:#81330a
     classDef check fill:#e4efff,stroke:#476fba,color:#103568
     class n1 check
-    class n5 check
-    class n2 issue
-    class n6 pass
+    class n3 check
+    class n6 check
+    class n4 issue
+    class n9 pass
+    class n10 pass

@@ -1,9 +1,11 @@
 stateDiagram-v2
     [*] --> Received
+    Received --> Skipped : Pre-scrape check-ref match
+    Received --> Retracted : Permanent retraction hold
     Received --> Captured : Source retrieved
-    Received --> Held : Retrieval issue
-    Captured --> Verified : Evidence matches
-    Captured --> Held : Identity issue
-    Verified --> Drafted : Plan accepted
-    Verified --> Held : Evidence issue
+    Captured --> Verified : Checksum & normalized identity match
+    Captured --> Held : Identity or coverage issue
+    Verified --> Drafted : Controller plan verified
+    Verified --> Extracted : Private statements & glossary
+    Verified --> Held : Evidence or audit issue
     Drafted --> Proposed : Publish mode only

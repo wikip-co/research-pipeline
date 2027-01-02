@@ -29,63 +29,63 @@
   "nodes": [
     {
       "id": "n0",
-      "label": "Scholar queue",
+      "label": "Scholar queue & URLs",
       "icon": "programming.flowchart.Database",
-      "description": "Select pending alerts"
+      "description": "Alerts, URLs or replay"
     },
     {
       "id": "n1",
-      "label": "URL or replay",
-      "icon": "digitalocean.network.Domain",
-      "description": "Direct or saved input"
+      "label": "Pre-scrape check-ref",
+      "icon": "azure.general.Search",
+      "description": "Skip cited DOIs early"
     },
     {
       "id": "n2",
-      "label": "Controller",
+      "label": "Controller & autopilot",
       "icon": "programming.language.Python",
-      "description": "Coordinate a paper"
+      "description": "Flock, holds & identity"
     },
     {
       "id": "n3",
-      "label": "Scraper and archive",
+      "label": "Scraper & archiver",
       "icon": "programming.flowchart.MultipleDocuments",
-      "description": "Acquire and preserve"
+      "description": "Capture & verify checksum"
     },
     {
       "id": "n4",
-      "label": "Classifier and wiki tools",
-      "icon": "azure.general.Search",
-      "description": "Identify design and page"
+      "label": "Local inference",
+      "icon": "azure.ml.CognitiveServices",
+      "description": "Qwen (8080) & Clef (8091)"
     },
     {
       "id": "n5",
-      "label": "Evidence selection",
-      "icon": "custom.workflow.Collectors",
-      "description": "Rank source passages"
+      "label": "Publisher & draft PR",
+      "icon": "azure.general.GlobeSuccess",
+      "description": "Diff SHA-256 & worktree"
     },
     {
       "id": "n6",
-      "label": "Local inference",
-      "icon": "azure.ml.CognitiveServices",
-      "description": "Assess or draft"
+      "label": "Statements & glossary",
+      "icon": "custom.workflow.Collectors",
+      "description": "Section claims & definitions"
     },
     {
       "id": "n7",
-      "label": "Publisher validation",
-      "icon": "azure.general.GlobeSuccess",
-      "description": "Check proposed changes"
+      "label": "Shortlists & taxonomy",
+      "icon": "azure.general.ControlsHorizontal",
+      "description": "Clef-3 ranking & destinations"
     },
     {
       "id": "n8",
-      "label": "Draft or hold",
+      "label": "EXP-0033 & desk mirror",
       "icon": "custom.workflow.ReviewBundle",
-      "description": "Record disposition"
+      "description": "Unseen evals & private review"
     }
   ],
   "edges": [
     {
       "from": "n0",
-      "to": "n2"
+      "to": "n1"
     },
     {
       "from": "n1",
@@ -96,19 +96,27 @@
       "to": "n3"
     },
     {
-      "from": "n2",
+      "from": "n3",
       "to": "n4"
     },
     {
-      "from": "n2",
+      "from": "n4",
       "to": "n5"
     },
     {
-      "from": "n5",
+      "from": "n3",
       "to": "n6"
     },
     {
-      "from": "n5",
+      "from": "n4",
+      "to": "n6"
+    },
+    {
+      "from": "n6",
+      "to": "n7"
+    },
+    {
+      "from": "n4",
       "to": "n7"
     },
     {

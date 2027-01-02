@@ -1,11 +1,11 @@
 {
-  "title": "research-pipeline · Selected dependencies",
+  "title": "research-pipeline · Module map",
   "direction": "TB",
   "graph_attr": {
     "bgcolor": "#ffffff",
     "pad": "0.32",
-    "ranksep": "0.67",
-    "nodesep": "0.44",
+    "ranksep": "0.65",
+    "nodesep": "0.38",
     "fontname": "DejaVu Sans Bold",
     "fontsize": "16",
     "fontcolor": "#183652",
@@ -16,64 +16,100 @@
   "node_attr": {
     "shape": "plain",
     "fontname": "DejaVu Sans",
-    "fontsize": "13",
+    "fontsize": "12",
     "fontcolor": "#153646"
   },
   "edge_attr": {
-    "arrowsize": "0.72",
+    "arrowsize": "0.70",
     "color": "#557990",
-    "penwidth": "1.25",
+    "penwidth": "1.2",
     "tailport": "s",
     "headport": "n"
   },
   "nodes": [
     {
       "id": "n0",
-      "label": "controller.py",
+      "label": "lib/controller.py",
       "icon": "programming.language.Python",
-      "description": "Direct paper processing"
+      "description": "Pre-scrape check & job flow"
     },
     {
       "id": "n1",
-      "label": "findings.py",
+      "label": "lib/findings.py & anchors.py",
       "icon": "programming.flowchart.Document",
-      "description": "Compose findings"
+      "description": "Quotes, offsets & findings"
     },
     {
       "id": "n2",
-      "label": "anchors.py",
-      "icon": "azure.general.Search",
-      "description": "Locate support"
+      "label": "lib/decisions.py & review.py",
+      "icon": "azure.general.GlobeSuccess",
+      "description": "Clef checks & review binds"
     },
     {
       "id": "n3",
-      "label": "background.py",
+      "label": "lib/background.py",
       "icon": "programming.flowchart.MultipleDocuments",
-      "description": "Select context"
+      "description": "Background context rules"
     },
     {
       "id": "n4",
-      "label": "decisions.py",
-      "icon": "azure.ml.CognitiveServices",
-      "description": "Apply decision questions"
+      "label": "evals/section_batch.py",
+      "icon": "custom.workflow.Collectors",
+      "description": "Batch verify & measure"
     },
     {
       "id": "n5",
-      "label": "review.py",
-      "icon": "azure.general.GlobeSuccess",
-      "description": "Bind review to evidence"
+      "label": "evals/statements.py",
+      "icon": "programming.flowchart.Document",
+      "description": "Section claims & Limitations"
     },
     {
       "id": "n6",
-      "label": "evals/statements.py",
-      "icon": "custom.workflow.Collectors",
-      "description": "Rank candidate sentences"
+      "label": "evals/shortlists.py",
+      "icon": "azure.general.ControlsHorizontal",
+      "description": "Clef-3, current & cleanup"
     },
     {
       "id": "n7",
-      "label": "evals/desk.py",
+      "label": "evals/reading_checks.py",
+      "icon": "azure.general.Search",
+      "description": "Second-look gap recovery"
+    },
+    {
+      "id": "n8",
+      "label": "evals/glossary.py",
+      "icon": "programming.flowchart.Document",
+      "description": "Paper abbreviations & models"
+    },
+    {
+      "id": "n9",
+      "label": "evals/taxonomy.py",
+      "icon": "azure.general.Tag",
+      "description": "Catalog-first destination"
+    },
+    {
+      "id": "n10",
+      "label": "evals/topic_paths.py",
+      "icon": "azure.general.Tag",
+      "description": "Hierarchical topic parents"
+    },
+    {
+      "id": "n11",
+      "label": "evals/wording.py",
+      "icon": "azure.general.GlobeSuccess",
+      "description": "Abbreviation expansion check"
+    },
+    {
+      "id": "n12",
+      "label": "evals/statement_index.py",
+      "icon": "programming.flowchart.Database",
+      "description": "Read-only desk mirror"
+    },
+    {
+      "id": "n13",
+      "label": "evals/exp0033.py",
       "icon": "custom.workflow.ReviewBundle",
-      "description": "Assemble review packets"
+      "description": "Unseen 3-method bootstrap"
     }
   ],
   "edges": [
@@ -90,27 +126,51 @@
       "to": "n3"
     },
     {
-      "from": "n0",
-      "to": "n4"
-    },
-    {
-      "from": "n0",
+      "from": "n4",
       "to": "n5"
     },
     {
-      "from": "n6",
-      "to": "n0"
+      "from": "n4",
+      "to": "n6"
     },
     {
-      "from": "n6",
+      "from": "n5",
       "to": "n7"
     },
     {
-      "from": "n7",
-      "to": "n5"
+      "from": "n5",
+      "to": "n11"
+    },
+    {
+      "from": "n6",
+      "to": "n11"
+    },
+    {
+      "from": "n5",
+      "to": "n8"
+    },
+    {
+      "from": "n12",
+      "to": "n10"
+    },
+    {
+      "from": "n12",
+      "to": "n9"
+    },
+    {
+      "from": "n13",
+      "to": "n6"
+    },
+    {
+      "from": "n13",
+      "to": "n12"
+    },
+    {
+      "from": "n4",
+      "to": "n0"
     }
   ],
   "wrap_width": 26,
   "icon_layout": "above",
-  "icon_size": 52
+  "icon_size": 46
 }
